@@ -86,6 +86,27 @@ public extension APIClient {
         return try decode(ItemsResponse.self, from: try await send(req)).items.filter { !$0.isOffline }
     }
 
+    /// Recently added videos across all visible libraries, including watched titles.
+    /// The recursive Items query avoids the watched-item omissions seen with Items/Latest.
+    func recentlyAddedItems(limit: Int = 20, parentId: String? = nil,
+                             includeItemTypes: String = "Movie,Series") async throws -> [BaseItem] {
+        let uid = try requireUser()
+        var q = [
+            URLQueryItem(name: "Limit", value: String(limit)),
+            URLQueryItem(name: "SortBy", value: "DateCreated"),
+            URLQueryItem(name: "SortOrder", value: "Descending"),
+            URLQueryItem(name: "Fields", value: Self.itemFields),
+            URLQueryItem(name: "IncludeItemTypes", value: includeItemTypes),
+            URLQueryItem(name: "Recursive", value: "true"),
+            URLQueryItem(name: "EnableUserData", value: "true"),
+            URLQueryItem(name: "EnableImages", value: "true"),
+            URLQueryItem(name: "ImageTypeLimit", value: "1"),
+        ]
+        if let parentId { q.append(URLQueryItem(name: "ParentId", value: parentId)) }
+        let req = try makeRequest(path: "Users/\(uid)/Items", query: q)
+        return try decode(ItemsResponse.self, from: try await send(req)).items.filter { !$0.isOffline }
+    }
+
     /// Recently added videos across all visible libraries.
     func latestItems(limit: Int = 20, parentId: String? = nil,
                      includeItemTypes: String = "Movie,Series", filters: String? = nil) async throws -> [BaseItem] {

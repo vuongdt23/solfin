@@ -32,8 +32,8 @@ final class HomeData: ObservableObject {
         async let viewsResult = capture { try await api.views() }
         async let resumeResult = capture { try await api.resumeItems() }
         async let nextResult = capture { try await api.nextUp() }
-        async let moviesResult = capture { try await api.latestItems(includeItemTypes: "Movie") }
-        async let showsResult = capture { try await api.latestItems(includeItemTypes: "Series") }
+        async let moviesResult = capture { try await api.recentlyAddedItems(includeItemTypes: "Movie") }
+        async let showsResult = capture { try await api.recentlyAddedItems(includeItemTypes: "Series") }
         async let featuredResult = capture { try await api.featuredItems() }
         let results = await [viewsResult, resumeResult, nextResult, moviesResult, showsResult, featuredResult]
         guard refreshID == requestID, appState.session?.id == currentSession else { return }

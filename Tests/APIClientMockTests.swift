@@ -81,6 +81,27 @@ final class APIClientMockTests: XCTestCase {
             includeItemTypes: "Movie", filters: "IsUnplayed", searchTerm: "The Bear & Friends")
     }
 
+    func testRecentlyAddedItemsIncludeWatchedTitlesWithoutWatchedFilter() async throws {
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/Users/u1/Items")
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+            XCTAssertEqual(value("IncludeItemTypes"), "Movie")
+            XCTAssertEqual(value("Recursive"), "true")
+            XCTAssertEqual(value("SortBy"), "DateCreated")
+            XCTAssertEqual(value("SortOrder"), "Descending")
+            XCTAssertEqual(value("EnableUserData"), "true")
+            XCTAssertNil(value("Filters"))
+            let json = #"{"Items":[{"Id":"watched","Name":"Watched title","Type":"Movie","UserData":{"Played":true}},{"Id":"unwatched","Name":"New title","Type":"Movie","UserData":{"Played":false}}],"TotalRecordCount":2}"#
+            return (200, Data(json.utf8))
+        }
+
+        let items = try await makeClient(authed: true).recentlyAddedItems(includeItemTypes: "Movie")
+
+        XCTAssertEqual(items.map(\.id), ["watched", "unwatched"])
+        XCTAssertEqual(items.first?.userData?.played, true)
+    }
+
     func testRecentEpisodeSearchFiltersSeriesWithoutFilteringEpisodeActivity() async throws {
         MockURLProtocol.handler = { request in
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
