@@ -22,6 +22,9 @@ final class NowPlaying: ObservableObject {
     @Published var isQueueTransitioning = false
     @Published var queue: [BaseItem] = []
     @Published var queueIndex: Int = 0
+    @Published private(set) var currentItemID: String?
+    @Published private(set) var lastUpdatedItemID: String?
+    @Published private(set) var itemStateRevision = 0
     @AppStorage("solfin.autoplayNext") var autoplayNext: Bool = true
 
     private var controller: PlaybackController?
@@ -64,6 +67,7 @@ final class NowPlaying: ObservableObject {
         self.api = api
         self.config = config
         self.currentItem = itemToPlay
+        self.currentItemID = itemToPlay.id
         self.queue = playbackQueue
         self.queueIndex = playbackQueueIndex
         self.onError = onError
@@ -120,6 +124,7 @@ final class NowPlaying: ObservableObject {
                 guard let self, self.playbackGeneration == generation else { return }
                 if self.currentItem?.id != item.id { self.isQueueTransitioning = true }
                 self.currentItem = item
+                self.currentItemID = item.id
                 self.queueIndex = index
                 self.itemName = item.name
                 self.subtitle = Self.episodeSubtitle(item)
@@ -159,6 +164,13 @@ final class NowPlaying: ObservableObject {
                 onError(err.localizedDescription)
             }
         }
+        c.onItemStateReported = { [weak self] itemID in
+            Task { @MainActor in
+                guard let self else { return }
+                self.lastUpdatedItemID = itemID
+                self.itemStateRevision &+= 1
+            }
+        }
         c.onFinished = { [weak self] naturalEnd in
             Task { @MainActor in
                 guard let self, self.playbackGeneration == generation else { return }
@@ -177,6 +189,19 @@ final class NowPlaying: ObservableObject {
         userStopped = true
         progressTask?.cancel()
         controller?.stop()
+    }
+
+    func livePosition(for item: BaseItem) -> Double? {
+        guard currentItemID == item.id, controller != nil,
+              state == .playing || state == .paused || state == .starting else { return nil }
+        return max(0, positionSeconds)
+    }
+
+    func liveProgress(for item: BaseItem) -> Double? {
+        guard let position = livePosition(for: item) else { return nil }
+        let duration = durationSeconds > 0 ? durationSeconds : Ticks.toSeconds(item.runTimeTicks)
+        guard duration > 0 else { return nil }
+        return min(1, max(0, position / duration))
     }
 
     func togglePause() {
@@ -283,6 +308,7 @@ final class NowPlaying: ObservableObject {
             itemName = nil
             subtitle = nil
             artworkURL = nil
+            currentItemID = nil
             durationSeconds = 0
             isSeekable = false
             mediaStreams = []

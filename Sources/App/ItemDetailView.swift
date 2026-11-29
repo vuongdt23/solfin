@@ -52,6 +52,10 @@ struct ItemDetailView: View {
         .onChange(of: nowPlaying.isLaunching) { _, isLaunching in
             if !isLaunching { pendingPlayAction = nil }
         }
+        .onChange(of: nowPlaying.itemStateRevision) { _, _ in
+            guard nowPlaying.lastUpdatedItemID == itemId else { return }
+            Task { await load() }
+        }
     }
 
     private func immersiveDetail(_ item: BaseItem, layout: DetailLayout) -> some View {
@@ -287,12 +291,17 @@ struct ItemDetailView: View {
     private func actions(_ item: BaseItem) -> some View {
         let isWaitingForLaunch = pendingPlayAction != nil
         return DetailFlowLayout(spacing: 10) {
+            Text(viewingStatus(for: item))
+                .font(DetailTypography.font(DetailTypography.supporting, weight: .medium))
+                .foregroundStyle(.white.opacity(0.76))
+                .frame(maxWidth: .infinity, alignment: .leading)
+
             playButton(item, action: .primary, title: playLabel(item), systemImage: "play.fill",
                        isPrimary: true, isBusy: pendingPlayAction == .primary && isWaitingForLaunch,
                        hovering: primaryPlayButtonHovering)
                 .onHover { primaryPlayButtonHovering = $0 }
 
-            if item.resumePositionSeconds > 0 {
+            if displayedResumeSeconds(for: item) > 0 {
                 playButton(item, action: .startOver, title: "Start Over", systemImage: "arrow.counterclockwise",
                            isPrimary: false, isBusy: pendingPlayAction == .startOver && isWaitingForLaunch,
                            hovering: startOverButtonHovering)
@@ -528,7 +537,24 @@ struct ItemDetailView: View {
         return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
     }
     private func playLabel(_ item: BaseItem) -> String {
-        item.resumePositionSeconds > 0 ? "Resume · \(item.resumeTimestamp)" : "Play"
+        if let position = nowPlaying.livePosition(for: item) {
+            return "Now Playing · \(timestamp(position))"
+        }
+        return item.resumePositionSeconds > 0 ? "Resume · \(item.resumeTimestamp)" : "Play"
+    }
+    private func displayedResumeSeconds(for item: BaseItem) -> Double {
+        nowPlaying.livePosition(for: item) ?? item.resumePositionSeconds
+    }
+    private func viewingStatus(for item: BaseItem) -> String {
+        if let position = nowPlaying.livePosition(for: item) {
+            return "Now playing · \(timestamp(position))"
+        }
+        return item.viewingStatus
+    }
+    private func timestamp(_ seconds: Double) -> String {
+        let value = Int(seconds)
+        if value >= 3600 { return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60) }
+        return String(format: "%d:%02d", value / 60, value % 60)
     }
     private func play(_ item: BaseItem, startOver: Bool = false) {
         appState.playbackError = nil
