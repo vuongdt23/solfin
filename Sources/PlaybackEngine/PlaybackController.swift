@@ -96,6 +96,8 @@ public final class PlaybackController {
     public var onError: ((Error) -> Void)?
     /// Delivered on the main queue whenever the controller starts a different queued item.
     public var onItemChange: ((_ item: BaseItem, _ queueIndex: Int, _ queueCount: Int) -> Void)?
+    /// Delivered on the main queue after the final playback report for an item completes.
+    public var onItemStateReported: ((_ itemId: String) -> Void)?
     /// Delivered on the main queue when playback ends. `naturalEnd` is true only when
     /// mpv reported an "eof" end-file reason (the file played to completion) — the
     /// signal the app uses to decide whether to autoplay the next episode.
@@ -319,7 +321,7 @@ public final class PlaybackController {
         let previousPlan = plan
         let previousPosition = positionSeconds
         if let previousPlan {
-            Task { try? await api.reportPlaybackStopped(previousPlan, positionSeconds: previousPosition) }
+            reportStopped(previousPlan, positionSeconds: previousPosition, completed: naturalEnd)
         }
 
         queueIndex = index
@@ -723,8 +725,9 @@ public final class PlaybackController {
         progressTimer = nil
 
         let pos = positionSeconds
+        let completed = naturalEnd
         if let plan {
-            Task { try? await api.reportPlaybackStopped(plan, positionSeconds: pos) }
+            reportStopped(plan, positionSeconds: pos, completed: completed)
         }
         ipc?.disconnect()
         mpv.cleanupSocket()
@@ -732,6 +735,28 @@ public final class PlaybackController {
 
         let natural = naturalEnd
         DispatchQueue.main.async { self.onFinished?(natural) }
+    }
+
+    /// Persist the final position before notifying the UI. A natural EOF is also
+    /// explicitly marked played so watched state does not depend on server thresholds.
+    private func reportStopped(_ plan: DirectPlayPlan, positionSeconds: Double, completed: Bool) {
+        let api = self.api
+        let onReported = self.onItemStateReported
+        Task {
+            do {
+                try await api.reportPlaybackStopped(plan, positionSeconds: positionSeconds)
+            } catch {
+                SolfinLog.error("Playback stop report failed for item=\(plan.itemId): \(error)", category: .playback)
+            }
+            if completed {
+                do {
+                    try await api.setPlayed(itemId: plan.itemId, played: true)
+                } catch {
+                    SolfinLog.error("Could not mark completed item watched item=\(plan.itemId): \(error)", category: .playback)
+                }
+            }
+            DispatchQueue.main.async { onReported?(plan.itemId) }
+        }
     }
 
     // MARK: - State plumbing

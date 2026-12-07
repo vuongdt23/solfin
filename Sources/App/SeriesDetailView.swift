@@ -28,6 +28,13 @@ struct SeriesDetailView: View {
         .background(SolfinDesign.solarBackground)
         .navigationTitle(series.name)
         .task { await loadSeasons() }
+        .onChange(of: nowPlaying.itemStateRevision) { _, _ in
+            guard let updatedID = nowPlaying.lastUpdatedItemID else { return }
+            let belongsToSeries = episodes.contains(where: { $0.id == updatedID })
+                || nowPlaying.queue.contains(where: { $0.id == updatedID && $0.seriesId == series.id })
+            guard belongsToSeries else { return }
+            Task { await refreshViewingState() }
+        }
     }
 
     private func seriesHero(layout: DetailLayout) -> some View {
@@ -268,7 +275,9 @@ struct SeriesDetailView: View {
         return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 
-    private func resumeSeconds(_ episode: BaseItem) -> Double { Ticks.toSeconds(episode.userData?.playbackPositionTicks) }
+    private func resumeSeconds(_ episode: BaseItem) -> Double {
+        nowPlaying.livePosition(for: episode) ?? Ticks.toSeconds(episode.userData?.playbackPositionTicks)
+    }
     private func playLabel(for episode: BaseItem) -> String {
         let action = resumeSeconds(episode) > 0 ? "Resume" : "Play"
         let code = [episode.parentIndexNumber.map { "S\($0)" },
@@ -309,6 +318,18 @@ struct SeriesDetailView: View {
             loadError = error.localizedDescription
         }
     }
+    private func refreshViewingState() async {
+        let selectedID = selectedSeasonId
+        do {
+            seasons = try await appState.api.seasons(seriesId: series.id)
+            if let selectedID, seasons.contains(where: { $0.id == selectedID }) {
+                await loadEpisodes(seasonId: selectedID)
+            }
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
     private func loadSeasons() async {
         loadError = nil
         do {
@@ -456,9 +477,16 @@ struct EpisodeCard: View {
                     .animation(.easeOut(duration: 0.16), value: playButtonHovering)
                     .accessibilityLabel("Play \(episode.name)")
                 }
-                    if let pct = episode.userData?.playedPercentage, pct > 0 {
+                    let progress = nowPlaying.liveProgress(for: episode)
+                        ?? episode.viewingProgress
+                        ?? episode.userData?.playedPercentage.map { min(1, max(0, $0 / 100)) }
+                    if let pct = progress, pct > 0 {
                         GeometryReader { geo in
-                            VStack { Spacer(); Rectangle().fill(LinearGradient(colors: [SolfinDesign.solarOrange, SolfinDesign.nebulaPurple], startPoint: .leading, endPoint: .trailing)).frame(width: geo.size.width * min(pct, 100) / 100, height: 4) }
+                            VStack {
+                                Spacer()
+                                Rectangle().fill(LinearGradient(colors: [SolfinDesign.solarOrange, SolfinDesign.nebulaPurple], startPoint: .leading, endPoint: .trailing))
+                                    .frame(width: geo.size.width * min(pct, 1), height: 4)
+                            }
                         }
                     }
                 }
