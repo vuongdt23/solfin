@@ -221,14 +221,24 @@ local panel_boxes = boxes()
 assert(state.subtitle_editor and state.subtitle_editor.active_panel == "tracks"
     and state.subtitle_editor.track_focus == 2,
     "focus should start on the selected track")
+local popup_frame = assert(panel_boxes.subtitle_popup_frame,
+    "wide layout should draw one shared subtitle popup frame")
+assert(math.abs((popup_frame.x1 + popup_frame.x2) / 2 - 640) < 1,
+    "the shared popup should be horizontally centered on the video")
+assert(popup_frame.y1 >= 76 and popup_frame.y2 <= 720 * 0.76,
+    "the shared popup should sit above the lower subtitle preview area")
 assert(panel_boxes.subtitle_tracks_panel.x2 < panel_boxes.subtitle_appearance_panel.x1,
-    "the track list must be left of and separate from Appearance")
-local track_panel_height = panel_boxes.subtitle_tracks_panel.y2 - panel_boxes.subtitle_tracks_panel.y1
-local appearance_panel_height = panel_boxes.subtitle_appearance_panel.y2 - panel_boxes.subtitle_appearance_panel.y1
-assert(track_panel_height < appearance_panel_height,
-    "the short track list should not stretch to the Appearance panel height")
-assert(appearance_panel_height <= 280,
-    "compact Appearance rows should leave more of the video visible")
+    "the track list must be left of Appearance in separate columns")
+assert(panel_boxes.subtitle_tracks_panel.x1 >= popup_frame.x1
+    and panel_boxes.subtitle_appearance_panel.x2 <= popup_frame.x2
+    and panel_boxes.subtitle_tracks_panel.y1 == popup_frame.y1
+    and panel_boxes.subtitle_appearance_panel.y1 == popup_frame.y1
+    and panel_boxes.subtitle_tracks_panel.y2 == popup_frame.y2
+    and panel_boxes.subtitle_appearance_panel.y2 == popup_frame.y2,
+    "both columns should share the bounds of the single popup")
+local popup_height = popup_frame.y2 - popup_frame.y1
+assert(popup_height <= 310,
+    "compact Appearance rows should keep the unified popup short")
 assert(has_menu_item("Off") and has_menu_item("EN  ·  English"),
     "the left panel should retain track rows and Off")
 for _, name in ipairs({"preset_default", "preset_dark_box", "preset_soft_black", "preset_solid_black",
@@ -366,6 +376,8 @@ tick()
 local narrow_boxes = boxes()
 assert(not (narrow_boxes.subtitle_tracks_panel and narrow_boxes.subtitle_appearance_panel),
     "narrow layout should not squeeze both panels")
+assert(narrow_boxes.subtitle_popup_frame,
+    "narrow tabs should stay inside the shared popup frame")
 assert(narrow_boxes.subtitle_tab_tracks and narrow_boxes.subtitle_tab_appearance)
 local narrow_tabs_y = narrow_boxes.subtitle_tab_tracks.y1
 click_box("subtitle_tab_tracks")

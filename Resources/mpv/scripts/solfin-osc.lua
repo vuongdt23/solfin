@@ -1050,14 +1050,16 @@ local function render_subtitle_editor(ass, a, W, bar_top)
     local dual = candidate_width >= 320
     local panel_width = dual and math.min(420, candidate_width) or math.min(420, available_width)
     local total_width = dual and panel_width * 2 + gap or panel_width
-    local anchor = hitboxes.subtitle
-    local anchor_x = anchor and (anchor.x1 + anchor.x2) / 2 or W / 2
-    local x1 = clamp(anchor_x - total_width / 2, edge, W - edge - total_width)
-    local target_y2 = bar_top - 12
+    local x1 = clamp((W - total_width) / 2, edge, W - edge - total_width)
+    local x2 = x1 + total_width
+    local appearance_x1 = dual and (x1 + panel_width + gap) or x1
     local header_height = SUBTITLE_MENU.title_h + (dual and 0 or SUBTITLE_MENU.row_h)
+    local video_height = bar_top + DS.bar_height
+    local safe_top = SUBTITLE_MENU.top_margin
+    local safe_bottom = math.min(bar_top - 12, video_height * 0.76)
+    local safe_height = math.max(SUBTITLE_MENU.row_h, safe_bottom - safe_top)
     local max_content_h = math.max(SUBTITLE_MENU.row_h,
-        bar_top - SUBTITLE_MENU.top_margin - header_height - SUBTITLE_MENU.pad
-            - SUBTITLE_MENU.scroll_h - 12)
+        safe_height - header_height - SUBTITLE_MENU.pad - SUBTITLE_MENU.scroll_h)
     local max_rows = math.max(1, math.floor(max_content_h / SUBTITLE_MENU.row_h))
     local track_visible_rows = math.min(#items, SUBTITLE_MENU.max_track_rows, max_rows)
     local appearance_visible_rows = math.min(#entries, max_rows)
@@ -1080,25 +1082,37 @@ local function render_subtitle_editor(ass, a, W, bar_top)
     local appearance_panel_height = header_height + appearance_visible_rows * SUBTITLE_MENU.row_h
         + SUBTITLE_MENU.pad + appearance_footer
     local panel_height = math.max(track_panel_height, appearance_panel_height)
-    local panel_y1 = math.max(SUBTITLE_MENU.top_margin, target_y2 - panel_height)
-    local track_y2 = panel_y1 + track_panel_height
-    local appearance_y2 = panel_y1 + appearance_panel_height
-    local menu_y2 = dual and panel_y1 + panel_height
-        or (editor.active_panel == "tracks" and track_y2 or appearance_y2)
-    local x2 = x1 + total_width
-    hitboxes.menu_area = { x1 = x1, y1 = panel_y1, x2 = x2, y2 = menu_y2 }
+    local panel_y1 = safe_top + math.max(0, (safe_height - panel_height) / 2)
+    local panel_y2 = panel_y1 + panel_height
+    local frame = { x1 = x1, y1 = panel_y1, x2 = x2, y2 = panel_y2 }
+    hitboxes.menu_area = frame
+    hitboxes.subtitle_popup_frame = frame
 
-    local function panel_background(px1, px2, py1, py2, title)
+    local function popup_background()
         ass:new_event()
         ass:append(shape_style(COL.black, a(0x14)))
         ass:pos(0, 0)
-        ass:draw_start(); ass:round_rect_cw(px1, py1, px2, py2, 12); ass:draw_stop()
+        ass:draw_start(); ass:round_rect_cw(x1, panel_y1, x2, panel_y2, 12); ass:draw_stop()
 
         ass:new_event()
         ass:append(string.format("{\\an4\\fs16\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
             DS.font, COL.white, a(0x30)))
-        ass:pos(px1 + 16, py1 + SUBTITLE_MENU.title_h / 2 + 2)
-        ass:append(title)
+        ass:pos(x1 + 16, panel_y1 + SUBTITLE_MENU.title_h / 2 + 2)
+        ass:append("Subtitles")
+
+        if dual then
+            ass:new_event()
+            ass:append(string.format("{\\an4\\fs16\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
+                DS.font, COL.white, a(0x30)))
+            ass:pos(appearance_x1 + 16, panel_y1 + SUBTITLE_MENU.title_h / 2 + 2)
+            ass:append("Appearance")
+
+            ass:new_event(); ass:append(shape_style(COL.white, a(0xE8))); ass:pos(0, 0)
+            ass:draw_start()
+            ass:rect_cw(x1 + panel_width + gap / 2, panel_y1 + SUBTITLE_MENU.title_h,
+                x1 + panel_width + gap / 2 + 1, panel_y2 - 12)
+            ass:draw_stop()
+        end
     end
 
     local function tab_button(name, label, bx1, bx2, py1, selected)
@@ -1228,51 +1242,50 @@ local function render_subtitle_editor(ass, a, W, bar_top)
         end
     end
 
-    local function draw_panel(px1, px2, panel_kind, title, py1, py2, panel_header_height,
-                              visible_rows, can_scroll, scroll, max_scroll, footer_height)
-        panel_background(px1, px2, py1, py2, title)
-        if not dual then
-            local half = (px2 - px1) / 2
-            tab_button("subtitle_tab_tracks", "Tracks", px1, px1 + half, py1, editor.active_panel == "tracks")
-            tab_button("subtitle_tab_appearance", "Appearance", px1 + half, px2, py1,
-                editor.active_panel == "appearance")
-        end
-        draw_panel_rows(px1, px2, panel_kind, py1, panel_header_height, visible_rows,
+    local function draw_column(px1, px2, panel_kind, visible_rows, can_scroll, scroll,
+                               max_scroll, footer_height)
+        draw_panel_rows(px1, px2, panel_kind, panel_y1, header_height, visible_rows,
             panel_kind == "tracks" and editor.track_scroll or editor.appearance_scroll)
-        draw_scroll_controls(px1, px2, py2, footer_height,
+        draw_scroll_controls(px1, px2, panel_y2, footer_height,
             panel_kind == "tracks" and "subtitle_tracks" or "subtitle_appearance",
             can_scroll, scroll, max_scroll)
-        hitboxes[panel_kind == "tracks" and "subtitle_tracks_panel" or "subtitle_appearance_panel"] = {
-            x1 = px1, y1 = py1, x2 = px2, y2 = py2,
-        }
     end
 
+    popup_background()
     if dual then
-        draw_panel(x1, x1 + panel_width, "tracks", "Subtitles", panel_y1, track_y2,
-            header_height, track_visible_rows, track_overflow, editor.track_scroll,
-            track_max_scroll, track_footer)
-        draw_panel(x1 + panel_width + gap, x2, "appearance", "Appearance", panel_y1, appearance_y2,
-            header_height, appearance_visible_rows, appearance_overflow, editor.appearance_scroll,
-            appearance_max_scroll, appearance_footer)
+        draw_column(x1, x1 + panel_width, "tracks", track_visible_rows, track_overflow,
+            editor.track_scroll, track_max_scroll, track_footer)
+        draw_column(appearance_x1, x2, "appearance", appearance_visible_rows, appearance_overflow,
+            editor.appearance_scroll, appearance_max_scroll, appearance_footer)
+        hitboxes.subtitle_tracks_panel = { x1 = x1, y1 = panel_y1, x2 = x1 + panel_width, y2 = panel_y2 }
+        hitboxes.subtitle_appearance_panel = { x1 = appearance_x1, y1 = panel_y1, x2 = x2, y2 = panel_y2 }
+        hitboxes.subtitle_menu_panel = nil
+        hitboxes.subtitle_tab_tracks, hitboxes.subtitle_tab_appearance = nil, nil
     else
-        local visible_rows, can_scroll, scroll, max_scroll, footer_height, active_y2
+        local half = (x2 - x1) / 2
+        tab_button("subtitle_tab_tracks", "Tracks", x1, x1 + half, panel_y1, editor.active_panel == "tracks")
+        tab_button("subtitle_tab_appearance", "Appearance", x1 + half, x2, panel_y1,
+            editor.active_panel == "appearance")
+        hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel = nil, nil
+        hitboxes.subtitle_menu_panel = frame
         if editor.active_panel == "tracks" then
-            visible_rows, can_scroll, scroll, max_scroll, footer_height, active_y2 = track_visible_rows,
-                track_overflow, editor.track_scroll, track_max_scroll, track_footer, track_y2
-            hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel = nil, nil
+            draw_column(x1, x2, "tracks", track_visible_rows, track_overflow,
+                editor.track_scroll, track_max_scroll, track_footer)
         else
-            visible_rows, can_scroll, scroll, max_scroll, footer_height, active_y2 = appearance_visible_rows,
-                appearance_overflow, editor.appearance_scroll, appearance_max_scroll, appearance_footer, appearance_y2
-            hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel = nil, nil
+            draw_column(x1, x2, "appearance", appearance_visible_rows, appearance_overflow,
+                editor.appearance_scroll, appearance_max_scroll, appearance_footer)
         end
-        hitboxes.subtitle_menu_panel = { x1 = x1, y1 = panel_y1, x2 = x2, y2 = active_y2 }
-        draw_panel(x1, x2, editor.active_panel, editor.active_panel == "tracks" and "Subtitles" or "Appearance",
-            panel_y1, active_y2, header_height, visible_rows, can_scroll, scroll, max_scroll, footer_height)
     end
 end
 
 local function render_menu(ass, a, W, bar_top)
-    if not state.menu.open then hitboxes.menu_area = nil; return end
+    if not state.menu.open then
+        hitboxes.menu_area = nil
+        hitboxes.subtitle_popup_frame = nil
+        hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel, hitboxes.subtitle_menu_panel = nil, nil, nil
+        hitboxes.subtitle_tab_tracks, hitboxes.subtitle_tab_appearance = nil, nil
+        return
+    end
     if state.menu.kind == "subtitle" then
         render_subtitle_editor(ass, a, W, bar_top)
         return

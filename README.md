@@ -56,8 +56,9 @@ state (resume points, watched status) in sync.
   The volume slider supports configured boost
   above 100% (130% max by default; this is not a clipping limiter), with a reference
   tick. Ordinary text subtitles temporarily move above visible controls. For supported SRT, VTT,
-  and ASS/SSA text tracks, the Subtitles popup shows tracks on the left and a live Appearance
-  editor on the right. Long track lists scroll within the track panel. Font, size, text color,
+  and ASS/SSA text tracks, the Subtitles popup uses one centered panel with tracks on the left
+  and a live Appearance editor on the right, positioned above the lower subtitle preview area.
+  Long track lists scroll within the track panel. Font, size, text color,
   resting position, background-box color and opacity are direct controls; Default, Dark box
   (75% black), Soft black (50%), Solid black (90%), and
   Warm charcoal presets are available without leaving the popup. The background box retains the
