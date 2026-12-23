@@ -52,14 +52,19 @@ state (resume points, watched status) in sync.
   explain controls; compact timeline spacing and proportional screen-height scaling
   keep the OSC readable on 4K displays. Smaller windows move secondary actions into a
   **More controls** menu.
-  Menus support ↑/↓, Enter and Escape. The volume slider supports configured boost
+  Menus support ↑/↓, Enter and Escape; the subtitle editor also supports Tab and ←/→.
+  The volume slider supports configured boost
   above 100% (130% max by default; this is not a clipping limiter), with a reference
-  tick. Ordinary text subtitles temporarily move above visible controls. The Subtitles menu adds
-  an Appearance popup for selected SRT, VTT, and ASS/SSA text tracks: font, size, text color,
-  resting position, and a configurable background box. The box retains the configured outline,
-  replaces the drop shadow, and supports color and opacity choices. ASS/SSA styling remains
-  authored unless the viewer explicitly enables the override, which can change placement and
-  effects. Reset returns to Solfin’s effective mpv defaults, including user overrides. Burned-in and bitmap subtitles cannot be restyled.
+  tick. Ordinary text subtitles temporarily move above visible controls. For supported SRT, VTT,
+  and ASS/SSA text tracks, the Subtitles popup shows tracks on the left and a live Appearance
+  editor on the right. Font, size, text color, resting position, background-box color and opacity
+  are direct controls; Default, Dark box (75% black), Soft black (50%), Solid black (90%), and
+  Warm charcoal presets are available without leaving the popup. The background box retains the
+  configured outline and replaces the drop shadow; its color and opacity controls are disabled
+  while the box is off. Narrow windows switch between Tracks and Appearance tabs. ASS/SSA styling
+  remains authored unless the viewer explicitly enables the override, which can change placement
+  and effects. Reset returns to Solfin’s effective mpv defaults, including user overrides.
+  Burned-in and bitmap subtitles cannot be restyled.
 - **External mpv, isolated config and writable state** — Solfin uses its bundled
   `--config-dir` and directs watch-later files and mpv caches to Solfin-owned
   Application Support directories; your personal `~/.config/mpv` is not used.

@@ -115,6 +115,11 @@ local state = {
     queue_index  = 0,              -- zero-based index supplied by Solfin
     queue_count  = 1,
     menu         = { open = false, kind = nil, items = {}, scroll = 0 },  -- popup track/settings menu
+    subtitle_editor = {
+        active_panel = "tracks", track_scroll = 0, appearance_scroll = 0,
+        track_focus = 1, appearance_focus = 1, choice_focus = 1,
+        controls = {}, hitbox_names = {}, control_hit_actions = {},
+    },
     thumbfast    = nil,            -- worker dimensions/availability
     thumb_request = nil,
     thumb_shown  = false,          -- whether we currently have a thumbnail requested
@@ -737,8 +742,190 @@ local function set_background_color(rgb)
     mp.set_property("sub-back-color", "#" .. alpha .. rgb)
 end
 
-local function open_appearance_menu(kind)
-    open_menu(kind or "appearance")
+local SUBTITLE_PRESETS = {
+    { id = "default", label = "Default" },
+    { id = "dark_box", label = "Dark 75%" },
+    { id = "soft_black", label = "Soft 50%" },
+    { id = "solid_black", label = "Solid 90%" },
+    { id = "warm_charcoal", label = "Warm" },
+}
+
+local function is_bitmap_subtitle(track)
+    local codec = tostring(track and track.codec or ""):lower()
+    return codec:find("pgs", 1, true) or codec:find("dvd", 1, true)
+        or codec:find("dvb", 1, true) or codec:find("bitmap", 1, true)
+end
+
+local function subtitle_preset_selected(id)
+    if id == "default" then return subtitle_appearance_is_default() end
+    if subtitle_property("sub-border-style") ~= "background-box" then return false end
+    local alpha, rgb = current_background_color()
+    if id == "dark_box" then return alpha:upper() == "BF" and rgb == "000000" end
+    if id == "soft_black" then return alpha:upper() == "80" and rgb == "000000" end
+    if id == "solid_black" then return alpha:upper() == "E6" and rgb == "000000" end
+    if id == "warm_charcoal" then
+        return alpha:upper() == "BF" and rgb == "202020"
+            and subtitle_property("sub-color"):upper() == "#FFFFE8D0"
+    end
+    return false
+end
+
+local function apply_subtitle_preset(id)
+    if id == "default" then
+        reset_subtitle_appearance()
+    elseif id == "dark_box" or id == "soft_black" or id == "solid_black" or id == "warm_charcoal" then
+        local colors = {
+            dark_box = "#BF000000", soft_black = "#80000000",
+            solid_black = "#E6000000", warm_charcoal = "#BF202020",
+        }
+        mp.set_property("sub-border-style", "background-box")
+        mp.set_property("sub-back-color", colors[id])
+        mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
+        if id == "warm_charcoal" then mp.set_property("sub-color", "#FFFFE8D0") end
+        request_tick()
+    end
+end
+
+local function build_subtitle_appearance_controls()
+    local track = supported_subtitle_track()
+    local rows = {}
+    local editor = state.subtitle_editor
+    if not track then
+        editor.status = selected_subtitle_track() and is_bitmap_subtitle(selected_subtitle_track())
+            and "Bitmap subtitles cannot be styled here."
+            or (selected_subtitle_track() and "This subtitle format cannot be styled here."
+                or "Select a text subtitle to adjust appearance.")
+        return rows
+    end
+
+    local is_ass = selected_subtitle_is_ass()
+    local ass_override_enabled = subtitle_property("sub-ass-override") ~= "no"
+    if is_ass and not ass_override_enabled then
+        editor.status = "May change ASS layout/effects"
+        rows[1] = { id = "ass_override", label = "ASS styles", choices = {
+            { id = "ass_override_enable", label = "Enable ASS override", enabled = true,
+                apply = function() mp.set_property("sub-ass-override", "force"); request_tick() end },
+        } }
+        return rows
+    end
+    editor.status = nil
+
+    local function choice(id, label, selected, enabled, apply)
+        return { id = id, label = label, selected = selected == true,
+            enabled = enabled ~= false, apply = apply }
+    end
+    local function row(id, label, choices)
+        rows[#rows + 1] = { id = id, label = label, choices = choices }
+    end
+
+    local preset_choices = {}
+    for _, preset in ipairs(SUBTITLE_PRESETS) do
+        local id = preset.id
+        preset_choices[#preset_choices + 1] = choice("preset_" .. id, preset.label,
+            subtitle_preset_selected(id), true, function() apply_subtitle_preset(id) end)
+    end
+    row("presets", "Presets", preset_choices)
+
+    local current_font = subtitle_property("sub-font")
+    local font_ids = { "sans_serif", "inter", "arial", "monospace" }
+    local font_labels = { "Sans", "Inter", "Arial", "Mono" }
+    local font_choices = {}
+    for index, value in ipairs(APPEARANCE_FONTS) do
+        local font = value
+        font_choices[#font_choices + 1] = choice("font_" .. font_ids[index], font_labels[index],
+            current_font == font, true, function() mp.set_property("sub-font", font); request_tick() end)
+    end
+    row("font", "Font", font_choices)
+
+    local current_size = clamp(subtitle_number_property("sub-font-size"), 24, 60)
+    row("size", "Size", {
+        choice("size_minus", "−2", false, current_size > 24, function()
+            mp.set_property_number("sub-font-size", clamp(current_size - 2, 24, 60)); request_tick()
+        end),
+        choice("size_value", string.format("%.0f pt", current_size), false, false),
+        choice("size_plus", "+2", false, current_size < 60, function()
+            mp.set_property_number("sub-font-size", clamp(current_size + 2, 24, 60)); request_tick()
+        end),
+    })
+
+    local current_text_color = subtitle_property("sub-color"):upper()
+    local text_choices = {}
+    for _, entry in ipairs(APPEARANCE_TEXT_COLORS) do
+        local color = entry
+        local id = color.label:lower():gsub("%s+", "_")
+        local label = id == "warm_white" and "Warm" or color.label
+        text_choices[#text_choices + 1] = choice("text_color_" .. id, label,
+            current_text_color == color.value, true, function()
+                mp.set_property("sub-color", color.value); request_tick()
+            end)
+    end
+    row("text_color", "Text color", text_choices)
+
+    local current_position = clamp(state.subtitle_base or subtitle_number_property("sub-pos"), 0, 100)
+    row("position", "Position", {
+        choice("position_minus", "Raise", false, current_position > 0,
+            function() set_subtitle_base_position(current_position - 5) end),
+        choice("position_value", string.format("%d%%", math.floor(current_position + 0.5)), false, false),
+        choice("position_plus", "Lower", false, current_position < 100,
+            function() set_subtitle_base_position(current_position + 5) end),
+        choice("position_reset", "Reset", false, current_position ~= APPEARANCE_DEFAULTS["sub-pos"],
+            function() set_subtitle_base_position(APPEARANCE_DEFAULTS["sub-pos"]) end),
+    })
+
+    local background_enabled = subtitle_property("sub-border-style") == "background-box"
+    row("background_toggle", "Background box", {
+        choice("background_toggle", background_enabled and "On" or "Off", background_enabled, true, function()
+            if background_enabled then
+                mp.set_property("sub-border-style", APPEARANCE_DEFAULTS["sub-border-style"])
+                mp.set_property("sub-back-color", APPEARANCE_DEFAULTS["sub-back-color"])
+                mp.set_property("sub-outline-color", APPEARANCE_DEFAULTS["sub-outline-color"])
+                mp.set_property_number("sub-outline-size", APPEARANCE_DEFAULTS["sub-outline-size"])
+                mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
+            else
+                mp.set_property("sub-border-style", "background-box")
+                mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
+            end
+            request_tick()
+        end),
+    })
+
+    local current_alpha, current_rgb = current_background_color()
+    local background_choices = {}
+    local color_ids = { black = "Black", charcoal = "Charcoal", navy = "Navy" }
+    for _, entry in ipairs(APPEARANCE_BACKGROUND_COLORS) do
+        local color = entry
+        local id = color.rgb == "000000" and "black"
+            or (color.rgb == "202020" and "charcoal" or "navy")
+        background_choices[#background_choices + 1] = choice("background_color_" .. id,
+            color_ids[id], current_rgb == color.rgb, background_enabled, function()
+                set_background_color(color.rgb); request_tick()
+            end)
+    end
+    row("background_color", "Box color", background_choices)
+
+    local current_alpha_upper = current_alpha:upper()
+    local opacity_choices = {}
+    for _, entry in ipairs(APPEARANCE_OPACITY) do
+        local opacity = entry
+        local percent = opacity.label:match("%d+")
+        opacity_choices[#opacity_choices + 1] = choice("background_opacity_" .. percent,
+            opacity.label, current_alpha_upper == opacity.alpha, background_enabled, function()
+                mp.set_property("sub-back-color", "#" .. opacity.alpha .. current_rgb); request_tick()
+            end)
+    end
+    row("background_opacity", "Box opacity", opacity_choices)
+
+    if is_ass then
+        row("ass_override", "ASS styles", {
+            choice("ass_override_disable", "Disable override", false, true, function()
+                mp.set_property("sub-ass-override", "no"); request_tick()
+            end),
+        })
+    end
+    row("reset", "All settings", {
+        choice("reset", "Reset appearance", false, true, reset_subtitle_appearance),
+    })
+    return rows
 end
 
 local function build_menu_items(kind)
@@ -786,152 +973,13 @@ local function build_menu_items(kind)
             local track = tr
             add_item(track_label(track), function() mp.set_property_number("sid", track.id) end, track.selected)
         end
-        if supported_subtitle_track() then
-            add_item("Appearance ›", function() open_appearance_menu() end)
-        end
-    elseif kind == "appearance" then
-        local track = supported_subtitle_track()
-        if not track then
-            add_item("No selectable text subtitle", nil, nil, false)
-        else
-            local is_ass = selected_subtitle_is_ass()
-            local override = subtitle_property("sub-ass-override")
-            local ass_override_enabled = override ~= "no"
-            if is_ass and not ass_override_enabled then
-                add_item("May change ASS layout/effects", nil, nil, false)
-                add_item("Enable ASS override", function()
-                    mp.set_property("sub-ass-override", "force")
-                    open_menu("appearance")
-                end)
-                add_item("Reset appearance", reset_subtitle_appearance)
-            else
-                add_item("Preset ›", function() open_menu("appearance_presets") end)
-                add_item("Font ›", function() open_menu("appearance_font") end)
-                add_item(string.format("Text size: %.0f ›", subtitle_number_property("sub-font-size")),
-                    function() open_menu("appearance_size") end)
-                add_item("Text color ›", function() open_menu("appearance_text_color") end)
-                add_item(string.format("Position: %d%% ›", math.floor((state.subtitle_base or subtitle_number_property("sub-pos")) + 0.5)),
-                    function() open_menu("appearance_position") end)
-                add_item("Background box ›", function() open_menu("appearance_background") end,
-                    subtitle_property("sub-border-style") == "background-box")
-                if is_ass then
-                    add_item("Disable ASS override", function()
-                        mp.set_property("sub-ass-override", "no")
-                        open_menu("appearance")
-                    end)
-                end
-                add_item("Reset appearance", reset_subtitle_appearance)
-            end
-        end
-    elseif kind == "appearance_presets" then
-        add_item("Default", reset_subtitle_appearance, subtitle_appearance_is_default())
-        add_item("Dark box", function()
-            mp.set_property("sub-border-style", "background-box")
-            mp.set_property("sub-back-color", "#BF000000")
-            mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
-            open_menu("appearance_presets")
-        end, subtitle_property("sub-border-style") == "background-box"
-            and select(1, current_background_color()) == "BF"
-            and select(2, current_background_color()) == "000000")
-    elseif kind == "appearance_font" then
-        local current = subtitle_property("sub-font")
-        for _, value in ipairs(APPEARANCE_FONTS) do
-            local font = value
-            add_item(font, function()
-                mp.set_property("sub-font", font)
-                open_menu("appearance")
-            end, current == font)
-        end
-    elseif kind == "appearance_size" then
-        local current = clamp(subtitle_number_property("sub-font-size"), 24, 60)
-        add_item(string.format("Current: %.0f pt", current), nil, nil, false)
-        add_item("Smaller (−2)", function()
-            mp.set_property_number("sub-font-size", clamp(current - 2, 24, 60))
-            open_menu("appearance_size")
-        end, nil, current > 24)
-        add_item("Larger (+2)", function()
-            mp.set_property_number("sub-font-size", clamp(current + 2, 24, 60))
-            open_menu("appearance_size")
-        end, nil, current < 60)
-    elseif kind == "appearance_text_color" then
-        local current = subtitle_property("sub-color"):upper()
-        for _, entry in ipairs(APPEARANCE_TEXT_COLORS) do
-            local color = entry
-            add_item(color.label, function()
-                mp.set_property("sub-color", color.value)
-                open_menu("appearance")
-            end, current == color.value)
-        end
-    elseif kind == "appearance_position" then
-        local current = clamp(state.subtitle_base or subtitle_number_property("sub-pos"), 0, 100)
-        add_item(string.format("Resting position: %d%%", math.floor(current + 0.5)), nil, nil, false)
-        add_item("Raise (5%)", function()
-            set_subtitle_base_position(current - 5)
-            open_menu("appearance_position")
-        end, nil, current > 0)
-        add_item("Lower (5%)", function()
-            set_subtitle_base_position(current + 5)
-            open_menu("appearance_position")
-        end, nil, current < 100)
-        add_item("Reset position", function()
-            set_subtitle_base_position(APPEARANCE_DEFAULTS["sub-pos"])
-            open_menu("appearance_position")
-        end, nil, current ~= APPEARANCE_DEFAULTS["sub-pos"])
-    elseif kind == "appearance_background" then
-        local is_enabled = subtitle_property("sub-border-style") == "background-box"
-        add_item(is_enabled and "Disable background box" or "Enable background box", function()
-            if is_enabled then
-                mp.set_property("sub-border-style", APPEARANCE_DEFAULTS["sub-border-style"])
-                mp.set_property("sub-back-color", APPEARANCE_DEFAULTS["sub-back-color"])
-                mp.set_property("sub-outline-color", APPEARANCE_DEFAULTS["sub-outline-color"])
-                mp.set_property_number("sub-outline-size", APPEARANCE_DEFAULTS["sub-outline-size"])
-                mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
-            else
-                mp.set_property("sub-border-style", "background-box")
-                mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
-            end
-            open_menu("appearance_background")
-        end, is_enabled)
-        add_item("Background color ›", function() open_menu("appearance_background_color") end)
-        add_item("Opacity ›", function() open_menu("appearance_background_opacity") end)
-    elseif kind == "appearance_background_color" then
-        local _, current_rgb = current_background_color()
-        for _, entry in ipairs(APPEARANCE_BACKGROUND_COLORS) do
-            local color = entry
-            add_item(color.label, function()
-                set_background_color(color.rgb)
-                open_menu("appearance_background_color")
-            end, current_rgb == color.rgb)
-        end
-    elseif kind == "appearance_background_opacity" then
-        local current_alpha, current_rgb = current_background_color()
-        current_alpha = current_alpha:upper()
-        local has_current_choice = false
-        for _, opacity in ipairs(APPEARANCE_OPACITY) do
-            if opacity.alpha == current_alpha then has_current_choice = true end
-        end
-        if not has_current_choice then
-            local percent = math.floor((tonumber(current_alpha, 16) or 0) / 255 * 100 + 0.5)
-            add_item(string.format("Current: %d%%", percent), nil, true, false)
-        end
-        for _, entry in ipairs(APPEARANCE_OPACITY) do
-            local opacity = entry
-            add_item(opacity.label, function()
-                mp.set_property("sub-back-color", "#" .. opacity.alpha .. current_rgb)
-                open_menu("appearance_background_opacity")
-            end, current_alpha == opacity.alpha)
-        end
     end
+    for index, item in ipairs(items) do item.index = index end
     return items
 end
 
 local MENU_TITLES = {
     audio = "Audio", subtitle = "Subtitles", speed = "Playback speed", more = "More controls",
-    appearance = "Subtitle appearance", appearance_presets = "Subtitle presets",
-    appearance_font = "Subtitle font", appearance_size = "Subtitle size",
-    appearance_text_color = "Subtitle text color", appearance_position = "Subtitle position",
-    appearance_background = "Subtitle background", appearance_background_color = "Background color",
-    appearance_background_opacity = "Background opacity",
 }
 
 local function enable_menu_keys()
@@ -943,6 +991,14 @@ local function apply_menu_item(item)
     if not item then return end
     if item.enabled == false then feedback("Unavailable"); return end
     local kind = state.menu.kind
+    if kind == "subtitle" then
+        if item.apply then item.apply() end
+        state.subtitle_editor.active_panel = "tracks"
+        state.subtitle_editor.track_focus = item.index or state.subtitle_editor.track_focus
+        feedback("Subtitles: " .. item.label)
+        request_tick()
+        return
+    end
     state.menu.open = false
     state.menu_focus = nil
     enable_menu_keys()
@@ -953,8 +1009,255 @@ local function apply_menu_item(item)
     request_tick()
 end
 
+local function add_editor_hitbox(name, box)
+    hitboxes[name] = box
+    local names = state.subtitle_editor.hitbox_names
+    names[#names + 1] = name
+end
+
+local function render_subtitle_editor(ass, a, W, bar_top)
+    local editor = state.subtitle_editor
+    local items = build_menu_items("subtitle")
+    for index, item in ipairs(items) do item.index = index end
+    state.menu.items = items
+    editor.controls = build_subtitle_appearance_controls()
+    editor.appearance_focus = clamp(editor.appearance_focus or 1, 1, math.max(1, #editor.controls))
+    local focused_row = editor.controls[editor.appearance_focus]
+    if focused_row and focused_row.choices and #focused_row.choices > 0 then
+        editor.choice_focus = clamp(editor.choice_focus or 1, 1, #focused_row.choices)
+    else
+        editor.choice_focus = 1
+    end
+    editor.hitbox_names = {}
+    editor.control_hit_actions = {}
+
+    local entries = {}
+    if editor.status then entries[#entries + 1] = { kind = "status", text = editor.status } end
+    for index, control in ipairs(editor.controls) do
+        entries[#entries + 1] = { kind = "control", control = control, control_index = index }
+    end
+    editor.appearance_entries = entries
+    editor.appearance_status_lines = editor.status and 1 or 0
+
+    local edge = DS.bar_pad_x
+    local gap = 16
+    local available_width = math.max(1, W - edge * 2)
+    local candidate_width = (available_width - gap) / 2
+    local dual = candidate_width >= 320
+    local panel_width = dual and math.min(420, candidate_width) or math.min(420, available_width)
+    local total_width = dual and panel_width * 2 + gap or panel_width
+    local anchor = hitboxes.subtitle
+    local anchor_x = anchor and (anchor.x1 + anchor.x2) / 2 or W / 2
+    local x1 = clamp(anchor_x - total_width / 2, edge, W - edge - total_width)
+    local y2 = bar_top - 12
+    local header_height = MENU.title_h + (dual and 0 or MENU.row_h)
+    local max_content_h = math.max(MENU.row_h,
+        bar_top - MENU.top_margin - header_height - MENU.pad - MENU.scroll_h - 12)
+    local max_rows = math.max(1, math.floor(max_content_h / MENU.row_h))
+    local desired_rows = math.max(1, #items, #entries)
+    local visible_rows = math.min(desired_rows, max_rows)
+    local track_max_scroll = math.max(0, #items - visible_rows)
+    local appearance_max_scroll = math.max(0, #entries - visible_rows)
+    editor.track_scroll = clamp(editor.track_scroll or 0, 0, track_max_scroll)
+    editor.appearance_scroll = clamp(editor.appearance_scroll or 0, 0, appearance_max_scroll)
+    editor.track_visible_count = visible_rows
+    editor.appearance_visible_count = visible_rows
+    editor.track_total_count = #items
+    editor.appearance_total_count = #entries
+    editor.narrow = not dual
+
+    local track_overflow = track_max_scroll > 0
+    local appearance_overflow = appearance_max_scroll > 0
+    local footer_height = (track_overflow or appearance_overflow) and MENU.scroll_h or 0
+    local panel_height = header_height + visible_rows * MENU.row_h + MENU.pad + footer_height
+    local y1 = math.max(MENU.top_margin, y2 - panel_height)
+    local x2 = x1 + total_width
+    hitboxes.menu_area = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+
+    local function panel_background(px1, px2, title)
+        ass:new_event()
+        ass:append(shape_style(COL.black, a(0x14)))
+        ass:pos(0, 0)
+        ass:draw_start(); ass:round_rect_cw(px1, y1, px2, y2, 12); ass:draw_stop()
+
+        ass:new_event()
+        ass:append(string.format("{\\an4\\fs20\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
+            DS.font, COL.white, a(0x30)))
+        ass:pos(px1 + 16, y1 + MENU.title_h / 2 + 2)
+        ass:append(title)
+    end
+
+    local function tab_button(name, label, bx1, bx2, selected)
+        local by1, by2 = y1 + MENU.title_h, y1 + header_height
+        local box = { x1 = bx1, y1 = by1, x2 = bx2, y2 = by2 }
+        add_editor_hitbox(name, box)
+        local hovered = editor.active_panel == (name == "subtitle_tab_tracks" and "tracks" or "appearance")
+            or state.hovered == name
+        if hovered then
+            ass:new_event(); ass:append(shape_style(COL.white, a(selected and 0xC0 or 0xD8)))
+            ass:pos(0, 0); ass:draw_start()
+            ass:round_rect_cw(bx1 + 4, by1 + 3, bx2 - 4, by2 - 3, 7); ass:draw_stop()
+        end
+        ass:new_event()
+        ass:append(string.format("{\\an5\\fs15\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
+            DS.font, selected and COL.accent or COL.white, a(selected and 0 or 0x30)))
+        ass:pos((bx1 + bx2) / 2, (by1 + by2) / 2)
+        ass:append(label)
+    end
+
+    local function draw_scroll_controls(px1, px2, name_prefix, can_scroll, scroll, max_scroll)
+        if footer_height == 0 then return end
+        local sy1, sy2 = y2 - footer_height, y2
+        ass:new_event(); ass:append(shape_style(COL.white, a(0xDD))); ass:pos(0, 0)
+        ass:draw_start(); ass:rect_cw(px1 + 10, sy1, px2 - 10, sy1 + 1); ass:draw_stop()
+        if not can_scroll then return end
+        local half = (px2 - px1) / 2
+        local up_name, down_name = name_prefix .. "_scroll_up", name_prefix .. "_scroll_down"
+        add_editor_hitbox(up_name, { x1 = px1, y1 = sy1, x2 = px1 + half, y2 = sy2 })
+        add_editor_hitbox(down_name, { x1 = px1 + half, y1 = sy1, x2 = px2, y2 = sy2 })
+        local up_color = scroll > 0 and COL.white or COL.track
+        local down_color = scroll < max_scroll and COL.white or COL.track
+        if state.hovered == up_name and scroll > 0 then up_color = COL.accent end
+        if state.hovered == down_name and scroll < max_scroll then down_color = COL.accent end
+        for _, entry in ipairs({ { "▲", up_color, 0.25 }, { "▼", down_color, 0.75 } }) do
+            ass:new_event()
+            ass:append(string.format("{\\an5\\fs16\\b1\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
+                DS.font, entry[2], a(0)))
+            ass:pos(px1 + (px2 - px1) * entry[3], sy1 + MENU.scroll_h / 2 + 1)
+            ass:append(entry[1])
+        end
+    end
+
+    local function draw_panel_rows(px1, px2, panel_kind)
+        local content_y = y1 + header_height
+        local panel_active = editor.active_panel == panel_kind
+        local first_line = panel_kind == "tracks" and editor.track_scroll or editor.appearance_scroll
+        local panel_items = panel_kind == "tracks" and items or entries
+        for visual = 1, visible_rows do
+            local index = first_line + visual
+            local item = panel_items[index]
+            if item then
+                local ry1 = content_y + (visual - 1) * MENU.row_h
+                local ry2 = ry1 + MENU.row_h
+                if panel_kind == "tracks" then
+                    local name = "subtitle_track_row_" .. tostring(item.index)
+                    add_editor_hitbox(name, { x1 = px1, y1 = ry1, x2 = px2, y2 = ry2, item_index = item.index })
+                    local is_focused = editor.track_focus == item.index and panel_active
+                    if state.hovered == name or is_focused then
+                        ass:new_event(); ass:append(shape_style(COL.white, a(0xC4))); ass:pos(0, 0)
+                        ass:draw_start(); ass:round_rect_cw(px1 + 6, ry1 + 3, px2 - 6, ry2 - 3, 8); ass:draw_stop()
+                    end
+                    if item.selected then
+                        ass:new_event(); ass:append(shape_style(COL.accent, a(0))); ass:pos(px1 + 22, (ry1 + ry2) / 2)
+                        ass:draw_start(); ass:round_rect_cw(-4, -4, 4, 4, 4); ass:draw_stop()
+                    end
+                    local label_color = item.selected and COL.accent or COL.white
+                    ass:new_event()
+                    ass:append(string.format("{\\an4\\fs16\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                        DS.font, label_color, a(item.enabled == false and 0x86 or 0),
+                        math.floor(px1 + 40), math.floor(ry1), math.floor(px2 - 12), math.floor(ry2)))
+                    ass:pos(px1 + 40, (ry1 + ry2) / 2)
+                    ass:append(ass_text(fit_text(item.label, 16, px2 - px1 - 58)))
+                elseif item.kind == "status" then
+                    ass:new_event()
+                    ass:append(string.format("{\\an4\\fs14\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                        DS.font, COL.white, a(0x35), math.floor(px1 + 14), math.floor(ry1),
+                        math.floor(px2 - 10), math.floor(ry2)))
+                    ass:pos(px1 + 14, (ry1 + ry2) / 2)
+                    ass:append(ass_text(fit_text(item.text, 14, px2 - px1 - 28)))
+                else
+                    local control = item.control
+                    local control_index = item.control_index
+                    local focused_row = panel_active and editor.appearance_focus == control_index
+                    local label_w = math.min(100, math.max(64, (px2 - px1) * 0.24))
+                    local label_x = px1 + 12
+                    local buttons_x1 = label_x + label_w + 4
+                    local buttons_x2 = px2 - 10
+                    if focused_row then
+                        ass:new_event(); ass:append(shape_style(COL.white, a(0xE4))); ass:pos(0, 0)
+                        ass:draw_start(); ass:round_rect_cw(px1 + 6, ry1 + 3, px2 - 6, ry2 - 3, 7); ass:draw_stop()
+                    end
+                    ass:new_event()
+                    ass:append(string.format("{\\an4\\fs13\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                        DS.font, COL.white, a(0x30), math.floor(label_x), math.floor(ry1),
+                        math.floor(buttons_x1 - 3), math.floor(ry2)))
+                    ass:pos(label_x, (ry1 + ry2) / 2)
+                    ass:append(ass_text(fit_text(control.label, 13, label_w)))
+                    local choices = control.choices or {}
+                    local choice_gap = 3
+                    local button_w = (#choices > 0 and (buttons_x2 - buttons_x1 - choice_gap * (#choices - 1)) / #choices or 0)
+                    for choice_index, option in ipairs(choices) do
+                        local bx1 = buttons_x1 + (choice_index - 1) * (button_w + choice_gap)
+                        local bx2 = bx1 + button_w
+                        local name = "appearance_" .. option.id
+                        local box = { x1 = bx1, y1 = ry1 + 3, x2 = bx2, y2 = ry2 - 3,
+                            enabled = option.enabled ~= false, selected = option.selected == true }
+                        add_editor_hitbox(name, box)
+                        editor.control_hit_actions[name] = {
+                            choice = option, row_index = control_index, choice_index = choice_index,
+                        }
+                        local focused_choice = focused_row and editor.choice_focus == choice_index
+                        if option.selected or state.hovered == name or focused_choice then
+                            local fill = option.selected and COL.accent or COL.white
+                            local alpha = option.selected and 0xA0 or 0xCF
+                            ass:new_event(); ass:append(shape_style(fill, a(alpha))); ass:pos(0, 0)
+                            ass:draw_start(); ass:round_rect_cw(bx1, ry1 + 3, bx2, ry2 - 3, 6); ass:draw_stop()
+                        end
+                        local text_color = option.enabled == false and COL.track
+                            or (option.selected and COL.white or COL.white)
+                        local text_alpha = option.enabled == false and 0x70 or 0
+                        ass:new_event()
+                        ass:append(string.format("{\\an5\\fs11\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                            DS.font, text_color, a(text_alpha), math.floor(bx1 + 2), math.floor(ry1 + 2),
+                            math.floor(bx2 - 2), math.floor(ry2 - 2)))
+                        ass:pos((bx1 + bx2) / 2, (ry1 + ry2) / 2)
+                        ass:append(ass_text(fit_text(option.label, 11, button_w - 8)))
+                    end
+                end
+            end
+        end
+    end
+
+    local function draw_panel(px1, px2, panel_kind, title, can_scroll, scroll, max_scroll)
+        panel_background(px1, px2, title)
+        if not dual then
+            local half = (px2 - px1) / 2
+            tab_button("subtitle_tab_tracks", "Tracks", px1, px1 + half, editor.active_panel == "tracks")
+            tab_button("subtitle_tab_appearance", "Appearance", px1 + half, px2, editor.active_panel == "appearance")
+        end
+        draw_panel_rows(px1, px2, panel_kind)
+        draw_scroll_controls(px1, px2, panel_kind == "tracks" and "subtitle_tracks" or "subtitle_appearance",
+            can_scroll, scroll, max_scroll)
+        hitboxes[panel_kind == "tracks" and "subtitle_tracks_panel" or "subtitle_appearance_panel"] = {
+            x1 = px1, y1 = y1, x2 = px2, y2 = y2,
+        }
+    end
+
+    if dual then
+        draw_panel(x1, x1 + panel_width, "tracks", "Subtitles", track_overflow,
+            editor.track_scroll, track_max_scroll)
+        draw_panel(x1 + panel_width + gap, x2, "appearance", "Appearance", appearance_overflow,
+            editor.appearance_scroll, appearance_max_scroll)
+    else
+        hitboxes.subtitle_menu_panel = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+        hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel = nil, nil
+        if editor.active_panel == "tracks" then
+            hitboxes.subtitle_tracks_panel = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+            draw_panel(x1, x2, "tracks", "Subtitles", track_overflow, editor.track_scroll, track_max_scroll)
+        else
+            hitboxes.subtitle_appearance_panel = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+            draw_panel(x1, x2, "appearance", "Appearance", appearance_overflow,
+                editor.appearance_scroll, appearance_max_scroll)
+        end
+    end
+end
+
 local function render_menu(ass, a, W, bar_top)
     if not state.menu.open then hitboxes.menu_area = nil; return end
+    if state.menu.kind == "subtitle" then
+        render_subtitle_editor(ass, a, W, bar_top)
+        return
+    end
     local items = build_menu_items(state.menu.kind)
     state.menu.items = items
     if #items == 0 then items = {{label = "No tracks available", enabled = false}} end
@@ -1073,6 +1376,17 @@ open_menu = function(kind)
     else
         state.menu.open, state.menu.kind = true, kind
         state.menu.scroll = 0
+        if kind == "subtitle" then
+            local editor = state.subtitle_editor
+            editor.active_panel = "tracks"
+            editor.track_scroll, editor.appearance_scroll = 0, 0
+            editor.appearance_focus, editor.choice_focus = 1, 1
+            state.menu.items = build_menu_items("subtitle")
+            editor.track_focus = 1
+            for index, item in ipairs(state.menu.items) do
+                if item.selected then editor.track_focus = index end
+            end
+        end
     end
     state.menu_focus = nil
     enable_menu_keys()
@@ -1592,7 +1906,9 @@ local function resolve_hover()
     state.hovered = nil
     local names = {}
     -- Menu controls/rows take precedence when the popup is open.
-    if state.menu.open and state.menu.items then
+    if state.menu.open and state.menu.kind == "subtitle" then
+        for _, name in ipairs(state.subtitle_editor.hitbox_names or {}) do names[#names + 1] = name end
+    elseif state.menu.open and state.menu.items then
         names[#names + 1] = "menu_scroll_up"
         names[#names + 1] = "menu_scroll_down"
         local visible_count = state.menu.visible_count or #state.menu.items
@@ -1608,8 +1924,7 @@ local function resolve_hover()
             break
         end
     end
-    if state.menu.open and point_in(hitboxes.menu_area, x, y)
-       and not (state.hovered or ""):match("^menu_") then
+    if state.menu.open and point_in(hitboxes.menu_area, x, y) and not state.hovered then
         state.hovered = "menu_area"
     end
     if state.hovered ~= prev then
@@ -1720,6 +2035,62 @@ local function on_mbtn_down()
     end
 end
 
+local function handle_subtitle_editor_click(mx, my)
+    local editor = state.subtitle_editor
+    if point_in(hitboxes.subtitle_tab_tracks, mx, my) then
+        editor.active_panel = "tracks"; request_tick(); return true
+    elseif point_in(hitboxes.subtitle_tab_appearance, mx, my) then
+        editor.active_panel = "appearance"; request_tick(); return true
+    end
+
+    for _, prefix in ipairs({ "subtitle_tracks", "subtitle_appearance" }) do
+        local scroll = prefix == "subtitle_tracks" and editor.track_scroll or editor.appearance_scroll
+        local visible = prefix == "subtitle_tracks" and editor.track_visible_count or editor.appearance_visible_count
+        local total = prefix == "subtitle_tracks" and editor.track_total_count or editor.appearance_total_count
+        local key = prefix == "subtitle_tracks" and "track_scroll" or "appearance_scroll"
+        local up_name, down_name = prefix .. "_scroll_up", prefix .. "_scroll_down"
+        local max_scroll = math.max(0, total - (visible or 1))
+        if point_in(hitboxes[up_name], mx, my) then
+            editor[key] = clamp(scroll - math.max(1, (visible or 1) - 1), 0, max_scroll)
+            request_tick(); return true
+        elseif point_in(hitboxes[down_name], mx, my) then
+            editor[key] = clamp(scroll + math.max(1, (visible or 1) - 1), 0, max_scroll)
+            request_tick(); return true
+        end
+    end
+
+    local visible_tracks = editor.track_visible_count or 0
+    for visual = 1, visible_tracks do
+        local name = "subtitle_track_row_" .. tostring(editor.track_scroll + visual)
+        local box = hitboxes[name]
+        if point_in(box, mx, my) then
+            local item = state.menu.items[box.item_index]
+            if item then apply_menu_item(item) end
+            request_tick(); return true
+        end
+    end
+
+    for _, name in ipairs(editor.hitbox_names or {}) do
+        local action = editor.control_hit_actions[name]
+        if action and point_in(hitboxes[name], mx, my) then
+            editor.active_panel = "appearance"
+            if action.reset then
+                reset_subtitle_appearance()
+            elseif action.choice and action.choice.enabled ~= false then
+                editor.appearance_focus = action.row_index
+                editor.choice_focus = action.choice_index
+                if action.choice.apply then action.choice.apply() end
+            end
+            request_tick(); return true
+        end
+    end
+
+    if point_in(hitboxes.subtitle_tracks_panel, mx, my) then editor.active_panel = "tracks"; request_tick(); return true end
+    if point_in(hitboxes.subtitle_appearance_panel, mx, my) then editor.active_panel = "appearance"; request_tick(); return true end
+    if point_in(hitboxes.menu_area, mx, my) then return true end
+    return false
+end
+
 local function on_mbtn_up()
     update_mouse()
     local mx, my = state.mouse_x, state.mouse_y
@@ -1742,8 +2113,11 @@ local function on_mbtn_up()
     -- the video itself toggles playback. Keep this active when the OSC has
     -- auto-hidden so the video can still be used as a pause/resume surface.
 
-    -- Menu scrolling/row selection takes precedence.
-    if state.menu.open and state.menu.items then
+    -- The paired subtitle editor owns its track and control hitboxes.
+    if state.menu.open and state.menu.kind == "subtitle" then
+        if handle_subtitle_editor_click(mx, my) then request_tick(); return end
+    -- Menu scrolling/row selection takes precedence for the other popup menus.
+    elseif state.menu.open and state.menu.items then
         if point_in(hitboxes.menu_scroll_up, mx, my) then
             state.menu.scroll = clamp((state.menu.scroll or 0) - math.max(1, (state.menu.visible_count or 1) - 1),
                                       0, math.max(0, #state.menu.items - (state.menu.visible_count or #state.menu.items)))
@@ -1842,7 +2216,26 @@ end
 local function on_wheel(delta)
     update_mouse()
     register_activity()
-    if state.menu.open and state.menu.items and point_in(hitboxes.menu_area, state.mouse_x, state.mouse_y) then
+    if state.menu.open and state.menu.kind == "subtitle" and point_in(hitboxes.menu_area, state.mouse_x, state.mouse_y) then
+        local editor = state.subtitle_editor
+        local panel
+        if editor.narrow then
+            panel = editor.active_panel
+        elseif point_in(hitboxes.subtitle_tracks_panel, state.mouse_x, state.mouse_y) then
+            panel = "tracks"
+        elseif point_in(hitboxes.subtitle_appearance_panel, state.mouse_x, state.mouse_y) then
+            panel = "appearance"
+        end
+        if panel == "tracks" then
+            local max_scroll = math.max(0, (editor.track_total_count or 0) - (editor.track_visible_count or 1))
+            editor.track_scroll = clamp((editor.track_scroll or 0) + (delta > 0 and -3 or 3), 0, max_scroll)
+        elseif panel == "appearance" then
+            local max_scroll = math.max(0, (editor.appearance_total_count or 0) - (editor.appearance_visible_count or 1))
+            editor.appearance_scroll = clamp((editor.appearance_scroll or 0) + (delta > 0 and -3 or 3), 0, max_scroll)
+        end
+        request_tick()
+        return
+    elseif state.menu.open and state.menu.items and point_in(hitboxes.menu_area, state.mouse_x, state.mouse_y) then
         local visible_count = state.menu.visible_count or #state.menu.items
         local max_scroll = math.max(0, #state.menu.items - visible_count)
         local step = delta > 0 and -3 or 3
@@ -1862,8 +2255,49 @@ mp.set_key_bindings({
 }, "solfin-osc-mouse", "force")
 mp.enable_key_bindings("solfin-osc-mouse", "allow-vo-dragging+allow-hide-cursor")
 
+local function focused_subtitle_choice(row, prefer_selected)
+    if not row or not row.choices then return nil, nil end
+    local editor = state.subtitle_editor
+    local index = clamp(editor.choice_focus or 1, 1, #row.choices)
+    if prefer_selected then
+        for i, choice in ipairs(row.choices) do
+            if choice.selected and choice.enabled ~= false then index = i; break end
+        end
+    end
+    if row.choices[index] and row.choices[index].enabled == false then
+        for i, choice in ipairs(row.choices) do
+            if choice.enabled ~= false then index = i; break end
+        end
+    end
+    editor.choice_focus = index
+    return row.choices[index], index
+end
+
 local function menu_step(delta)
-    if not state.menu.open or #state.menu.items == 0 then return end
+    if not state.menu.open then return end
+    if state.menu.kind == "subtitle" then
+        local editor = state.subtitle_editor
+        if editor.active_panel == "tracks" then
+            local count = #state.menu.items
+            if count == 0 then return end
+            editor.track_focus = clamp((editor.track_focus or (delta > 0 and 0 or count + 1)) + delta, 1, count)
+            local visible = editor.track_visible_count or count
+            if editor.track_focus <= editor.track_scroll then editor.track_scroll = editor.track_focus - 1 end
+            if editor.track_focus > editor.track_scroll + visible then editor.track_scroll = editor.track_focus - visible end
+        else
+            local count = #editor.controls
+            if count == 0 then return end
+            editor.appearance_focus = clamp((editor.appearance_focus or (delta > 0 and 0 or count + 1)) + delta, 1, count)
+            local control = editor.controls[editor.appearance_focus]
+            focused_subtitle_choice(control, true)
+            local line = editor.appearance_focus + (editor.appearance_status_lines or 0)
+            local visible = editor.appearance_visible_count or count
+            if line <= editor.appearance_scroll then editor.appearance_scroll = line - 1 end
+            if line > editor.appearance_scroll + visible then editor.appearance_scroll = line - visible end
+        end
+        register_activity(); request_tick(); return
+    end
+    if #state.menu.items == 0 then return end
     local count = #state.menu.items
     state.menu_focus = clamp((state.menu_focus or (delta > 0 and 0 or count + 1)) + delta, 1, count)
     local visible = state.menu.visible_count or count
@@ -1871,11 +2305,68 @@ local function menu_step(delta)
     if state.menu_focus > state.menu.scroll + visible then state.menu.scroll = state.menu_focus - visible end
     register_activity()
 end
+
+local function menu_change_panel()
+    if not state.menu.open or state.menu.kind ~= "subtitle" then return end
+    local editor = state.subtitle_editor
+    editor.active_panel = editor.active_panel == "tracks" and "appearance" or "tracks"
+    register_activity(); request_tick()
+end
+
+local function menu_adjust_subtitle(delta)
+    if not state.menu.open or state.menu.kind ~= "subtitle" then return end
+    local editor = state.subtitle_editor
+    if editor.active_panel ~= "appearance" then return end
+    local row = editor.controls[editor.appearance_focus or 1]
+    if not row or not row.choices then return end
+    if row.id == "size" or row.id == "position" then
+        local wanted = row.id == "size" and (delta < 0 and "size_minus" or "size_plus")
+            or (delta < 0 and "position_minus" or "position_plus")
+        for index, choice in ipairs(row.choices) do
+            if choice.id == wanted then
+                editor.choice_focus = index
+                if choice.enabled ~= false and choice.apply then choice.apply() end
+                register_activity(); request_tick(); return
+            end
+        end
+    end
+    local _, current = focused_subtitle_choice(row, true)
+    if not current then return end
+    local next_index = clamp(current + delta, 1, #row.choices)
+    local next_choice = row.choices[next_index]
+    if next_choice and next_choice.enabled ~= false then
+        editor.choice_focus = next_index
+        if next_choice.apply then next_choice.apply() end
+        register_activity(); request_tick()
+    end
+end
+
+local function menu_enter()
+    if not state.menu.open then return end
+    if state.menu.kind ~= "subtitle" then
+        apply_menu_item(state.menu.items[state.menu_focus or 1]); return
+    end
+    local editor = state.subtitle_editor
+    if editor.active_panel == "tracks" then
+        apply_menu_item(state.menu.items[editor.track_focus or 1]); return
+    end
+    local row = editor.controls[editor.appearance_focus or 1]
+    local choice, index = focused_subtitle_choice(row, true)
+    if choice and choice.enabled ~= false then
+        editor.choice_focus = index
+        if choice.apply then choice.apply() end
+        request_tick()
+    end
+end
+
 mp.set_key_bindings({
     {"ESC", close_menu},
     {"UP", function() menu_step(-1) end},
     {"DOWN", function() menu_step(1) end},
-    {"ENTER", function() apply_menu_item(state.menu.items[state.menu_focus or 1]) end},
+    {"ENTER", menu_enter},
+    {"LEFT", function() menu_adjust_subtitle(-1) end},
+    {"RIGHT", function() menu_adjust_subtitle(1) end},
+    {"TAB", menu_change_panel},
 }, "solfin-osc-menu", "force")
 mp.disable_key_bindings("solfin-osc-menu")
 
