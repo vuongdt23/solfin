@@ -4,6 +4,17 @@ local observers, sections, calls, events, messages, enabled = {}, {}, {}, {}, {}
 local mouse_x, mouse_y, now = 0, 0, 1
 local function noop() end
 local function record(...) calls[#calls + 1] = {...} end
+local properties = {
+    ["sub-font"] = "sans-serif", ["sub-font-size"] = 36,
+    ["sub-color"] = "#FFFFFFFF", ["sub-pos"] = 98,
+    ["sub-border-style"] = "outline-and-shadow", ["sub-back-color"] = "#E0000000",
+    ["sub-outline-color"] = "#FF101010", ["sub-outline-size"] = 0.75,
+    ["sub-shadow-offset"] = 2.0, ["sub-ass-override"] = "no",
+}
+local function set_property(name, value)
+    record(name, value)
+    properties[name] = value
+end
 local timer, overlay
 package.preload["mp.assdraw"] = function()
     return {ass_new = function()
@@ -17,7 +28,15 @@ package.preload["mp.utils"] = function() return {parse_json = function()
     return {available=true, disabled=false, width=256, height=144}
 end} end
 mp = {
-    set_property = record, set_property_number = record, set_property_native = record,
+    set_property = set_property, set_property_number = set_property, set_property_native = set_property,
+    get_property = function(name, default)
+        local value = properties[name]
+        return value == nil and default or tostring(value)
+    end,
+    get_property_number = function(name, default)
+        local value = properties[name]
+        return value == nil and default or tonumber(value)
+    end,
     commandv = record, command_native_async = noop,
     command_native = function(command)
         if command[1] == "escape-ass" then
@@ -53,6 +72,7 @@ local function captured(fn, wanted)
 end
 local state = assert(captured(timer.callback, "state"))
 local render = assert(captured(timer.callback, "render"))
+local keys
 local function boxes() return assert(captured(render, "hitboxes")) end
 local function observe(name, value) observers[name](name, value) end
 local function tick(dt) now = now + (dt or 0); timer.callback() end
@@ -66,6 +86,42 @@ local function click(x, y) move(x,y); mouse[3](); mouse[2](); tick() end
 local function click_box(name)
     local b = assert(boxes()[name], name)
     click((b.x1+b.x2)/2, (b.y1+b.y2)/2)
+end
+local function menu_key(name)
+    for _, binding in ipairs(keys or {}) do
+        if binding[1] == name and type(binding[2]) == "function" then
+            binding[2](); tick(); return
+        end
+    end
+    error("missing OSC menu key: " .. name)
+end
+local function click_appearance(name)
+    click_box("appearance_" .. name)
+end
+local function open_subtitle_editor()
+    if state.menu.open then menu_key("ESC") end
+    if not state.visible then move(640,360); tick(0.3) end
+    click_box("subtitle")
+    tick()
+    assert(state.menu.open and state.menu.kind == "subtitle", "Subtitles should open the paired editor")
+end
+local function scroll_inside(box_name, binding_name)
+    local b = assert(boxes()[box_name], "missing scroll panel: " .. box_name)
+    local callback
+    for _, binding in ipairs(sections["solfin-osc-mouse"] or {}) do
+        if binding[1] == binding_name then callback = binding[2]; break end
+    end
+    assert(callback, "missing mouse binding: " .. binding_name)
+    move((b.x1+b.x2)/2, (b.y1+b.y2)/2)
+    callback()
+    tick()
+end
+local function has_menu_item(label)
+    tick()
+    for _, item in ipairs(state.menu.items or {}) do
+        if item.label == label then return true end
+    end
+    return false
 end
 local function last_is(a,b) local c=calls[#calls]; return c and c[1]==a and c[2]==b end
 observe("osd-dimensions", {w=1280,h=720})
@@ -105,9 +161,10 @@ observe("track-list", {{type="sub",id=1,title="English",codec="subrip",selected=
     {type="audio",id=2,title="Stereo",lang="en",codec="aac",selected=true}})
 click_box("subtitle")
 assert(enabled["solfin-osc-menu"])
-local keys = sections["solfin-osc-menu"]
-keys[3][2](); keys[4][2]()
-assert(last_is("sid", "no") and not enabled["solfin-osc-menu"])
+keys = sections["solfin-osc-menu"]
+keys[2][2](); keys[4][2]()
+assert(last_is("sid", "no") and state.menu.open and enabled["solfin-osc-menu"],
+    "subtitle selection should keep the paired editor active")
 click_box("audio"); tick(); keys[1][2](); assert(not state.menu.open)
 print("PASS: menus capture background, outside dismiss and keyboard navigation")
 
@@ -136,6 +193,211 @@ assert(not state.visible and last_is("sub-pos",98), "hide restores subtitle posi
 move(640,360); tick(0.3)
 assert(timer.timeout==0.1, "static controls must not render at 60 Hz")
 print("PASS: fade reversal, subtitle restoration and idle scheduling")
+
+-- The Subtitles popup keeps track selection and appearance controls visible together.
+observe("osd-dimensions", {w=1280,h=720})
+observe("track-list", {})
+open_subtitle_editor()
+assert(boxes().subtitle_tracks_panel and boxes().subtitle_appearance_panel,
+    "wide subtitle popup should render simultaneous track and appearance panels")
+assert(overlay.data:find("Select a text subtitle",1,true), "empty selection should explain how to enable appearance controls")
+assert(not boxes().appearance_reset, "empty selection must not expose active appearance controls")
+menu_key("ESC")
+
+observe("track-list", {{type="sub",id=9,title="PGS",codec="hdmv_pgs_subtitle",selected=true}})
+open_subtitle_editor()
+assert(boxes().subtitle_tracks_panel and boxes().subtitle_appearance_panel)
+assert(overlay.data:find("Bitmap",1,true), "bitmap selection should explain why appearance editing is unavailable")
+assert(not boxes().appearance_reset, "bitmap subtitles must not expose appearance actions")
+menu_key("ESC")
+
+local editor_tracks = {
+    {type="sub",id=1,title="English",lang="en",codec="subrip",selected=true},
+    {type="sub",id=2,title="French",lang="fr",codec="webvtt",selected=false},
+}
+observe("track-list", editor_tracks)
+open_subtitle_editor()
+local panel_boxes = boxes()
+assert(state.subtitle_editor and state.subtitle_editor.active_panel == "tracks"
+    and state.subtitle_editor.track_focus == 2,
+    "focus should start on the selected track")
+local popup_frame = assert(panel_boxes.subtitle_popup_frame,
+    "wide layout should draw one shared subtitle popup frame")
+assert(math.abs((popup_frame.x1 + popup_frame.x2) / 2 - 640) < 1,
+    "the shared popup should be horizontally centered on the video")
+assert(popup_frame.y1 >= 76 and popup_frame.y2 <= 720 * 0.76,
+    "the shared popup should sit above the lower subtitle preview area")
+assert(panel_boxes.subtitle_tracks_panel.x2 < panel_boxes.subtitle_appearance_panel.x1,
+    "the track list must be left of Appearance in separate columns")
+assert(panel_boxes.subtitle_tracks_panel.x1 >= popup_frame.x1
+    and panel_boxes.subtitle_appearance_panel.x2 <= popup_frame.x2
+    and panel_boxes.subtitle_tracks_panel.y1 == popup_frame.y1
+    and panel_boxes.subtitle_appearance_panel.y1 == popup_frame.y1
+    and panel_boxes.subtitle_tracks_panel.y2 == popup_frame.y2
+    and panel_boxes.subtitle_appearance_panel.y2 == popup_frame.y2,
+    "both columns should share the bounds of the single popup")
+local popup_height = popup_frame.y2 - popup_frame.y1
+assert(popup_height <= 310,
+    "compact Appearance rows should keep the unified popup short")
+assert(has_menu_item("Off") and has_menu_item("EN  ·  English"),
+    "the left panel should retain track rows and Off")
+for _, name in ipairs({"preset_default", "preset_dark_box", "preset_soft_black", "preset_solid_black",
+        "preset_warm_charcoal", "font_sans_serif", "font_inter", "font_arial", "font_monospace",
+        "size_minus", "size_plus", "text_color_white", "text_color_warm_white", "text_color_yellow",
+        "text_color_cyan", "position_minus", "position_plus", "position_reset", "background_toggle",
+        "background_color_black", "background_color_charcoal", "background_color_navy",
+        "background_opacity_25", "background_opacity_50", "background_opacity_75",
+        "background_opacity_90", "reset"}) do
+    assert(boxes()["appearance_" .. name], "inline Appearance should expose " .. name)
+end
+for _, item in ipairs(state.menu.items) do
+    assert(item.label ~= "Appearance ›", "Appearance must not be a nested track-menu item")
+end
+
+-- Selecting another subtitle updates the right panel without closing the editor.
+click_box("subtitle_track_row_3")
+assert(last_is("sid", 2) and state.menu.open, "track selection should change sid and keep both panels open")
+observe("track-list", {
+    {type="sub",id=1,title="English",lang="en",codec="subrip",selected=false},
+    {type="sub",id=2,title="French",lang="fr",codec="webvtt",selected=true},
+})
+tick()
+assert(state.menu.open and boxes().appearance_size_plus, "the new selected text track should keep the editor active")
+
+-- Direct controls stay in place through repeated comparisons.
+click_appearance("font_inter")
+assert(properties["sub-font"] == "Inter" and state.menu.open)
+click_appearance("font_arial")
+assert(properties["sub-font"] == "Arial" and state.menu.open, "font choices should not require backing out")
+click_appearance("size_plus")
+assert(properties["sub-font-size"] == 38 and state.menu.open)
+click_appearance("size_plus")
+assert(properties["sub-font-size"] == 40, "repeated size changes should apply in place")
+click_appearance("size_minus")
+assert(properties["sub-font-size"] == 38)
+click_appearance("text_color_yellow")
+assert(properties["sub-color"] == "#FFFFFF00" and state.menu.open)
+click_appearance("position_minus")
+assert(state.subtitle_base == 93 and properties["sub-pos"] == 86,
+    "position should retain a lower base while the visible OSC temporarily lifts it")
+click_appearance("position_reset")
+assert(state.subtitle_base == 98 and properties["sub-pos"] == 86,
+    "position reset should preserve the temporary OSC lift")
+
+-- Background color/opacity cannot be edited until the box is enabled.
+local configured_back_color = properties["sub-back-color"]
+assert(boxes().appearance_background_color_navy.enabled == false)
+click_appearance("background_color_navy")
+assert(properties["sub-back-color"] == configured_back_color,
+    "disabled background colors must not change the configured background")
+click_appearance("background_toggle")
+assert(properties["sub-border-style"] == "background-box" and state.menu.open)
+click_appearance("background_color_navy")
+assert(properties["sub-back-color"] == "#E0102040", "background color should preserve opacity")
+click_appearance("background_opacity_25")
+assert(properties["sub-back-color"] == "#40102040", "opacity should preserve background color")
+click_appearance("background_toggle")
+assert(properties["sub-border-style"] == "outline-and-shadow")
+assert(properties["sub-back-color"] == "#E0000000" and properties["sub-outline-size"] == 0.75)
+
+-- Contrast presets change only their named properties, and selection reflects the active preset.
+click_appearance("font_inter")
+click_appearance("size_plus")
+click_appearance("position_minus")
+click_appearance("text_color_yellow")
+local font_before_preset = properties["sub-font"]
+local size_before_preset = properties["sub-font-size"]
+local position_before_preset = state.subtitle_base
+click_appearance("preset_dark_box")
+assert(properties["sub-back-color"] == "#BF000000" and properties["sub-border-style"] == "background-box")
+assert(properties["sub-color"] == "#FFFFFF00" and properties["sub-font"] == font_before_preset
+    and properties["sub-font-size"] == size_before_preset and state.subtitle_base == position_before_preset,
+    "Dark box should preserve text color, font, size, and position")
+assert(boxes().appearance_preset_dark_box.selected == true, "active preset should be visibly selected")
+click_appearance("preset_soft_black")
+assert(properties["sub-back-color"] == "#80000000" and properties["sub-color"] == "#FFFFFF00")
+click_appearance("preset_solid_black")
+assert(properties["sub-back-color"] == "#E6000000" and properties["sub-color"] == "#FFFFFF00")
+click_appearance("preset_warm_charcoal")
+assert(properties["sub-back-color"] == "#BF202020" and properties["sub-color"] == "#FFFFE8D0")
+assert(properties["sub-font"] == font_before_preset and properties["sub-font-size"] == size_before_preset
+    and state.subtitle_base == position_before_preset,
+    "Warm charcoal should preserve font, size, and position")
+assert(boxes().appearance_preset_warm_charcoal.selected == true)
+click_appearance("preset_default")
+assert(properties["sub-font"] == "sans-serif" and properties["sub-font-size"] == 36)
+assert(properties["sub-color"] == "#FFFFFFFF" and state.subtitle_base == 98)
+assert(properties["sub-border-style"] == "outline-and-shadow" and properties["sub-back-color"] == "#E0000000")
+assert(properties["sub-outline-color"] == "#FF101010" and properties["sub-outline-size"] == 0.75)
+assert(properties["sub-shadow-offset"] == 2.0 and state.menu.open,
+    "Default should restore captured values without closing the paired editor")
+
+-- Authored ASS remains untouched until opt-in; enabling is in-place and Reset restores startup.
+observe("track-list", {{type="sub",id=3,title="Styled",codec="ass",selected=true}})
+tick()
+assert(overlay.data:find("May change ASS layout/effects",1,true))
+assert(boxes().appearance_ass_override_enable and not boxes().appearance_font_inter)
+click_box("appearance_ass_override_enable")
+assert(properties["sub-ass-override"] == "force" and state.menu.open)
+assert(boxes().appearance_font_inter, "ASS editor should appear immediately after opt-in")
+click_appearance("reset")
+assert(properties["sub-ass-override"] == "no" and state.menu.open)
+menu_key("ENTER")
+assert(properties["sub-ass-override"] == "force",
+    "keyboard focus should return to the ASS opt-in row after Reset collapses controls")
+click_appearance("reset")
+assert(properties["sub-ass-override"] == "no" and state.menu.open)
+
+-- A long track list scrolls independently from the Appearance panel.
+local long_tracks = {}
+for id=1,30 do
+    long_tracks[id] = {type="sub",id=id,title="Track " .. id,codec="subrip",selected=id==1}
+end
+observe("track-list", long_tracks)
+tick()
+assert(state.subtitle_editor.track_visible_count == 5 and #state.menu.items == 31,
+    "the track list should cap at five visible rows and scroll the remaining tracks")
+local appearance_scroll_before = state.subtitle_editor.appearance_scroll
+local track_scroll_before = state.subtitle_editor.track_scroll
+scroll_inside("subtitle_tracks_panel", "wheel_down")
+assert(state.subtitle_editor.track_scroll > track_scroll_before,
+    "wheel scrolling over tracks should scroll the track panel")
+assert(state.subtitle_editor.appearance_scroll == appearance_scroll_before,
+    "track scrolling must not move the Appearance panel")
+local track_scroll_after = state.subtitle_editor.track_scroll
+scroll_inside("subtitle_appearance_panel", "wheel_down")
+assert(state.subtitle_editor.track_scroll == track_scroll_after,
+    "wheel scrolling over Appearance must not move the track list")
+
+-- Narrow windows switch panels without clipping; keyboard focus remains usable.
+observe("osd-dimensions", {w=640,h=720})
+observe("track-list", {{type="sub",id=1,title="English",codec="subrip",selected=true}})
+tick()
+local narrow_boxes = boxes()
+assert(not (narrow_boxes.subtitle_tracks_panel and narrow_boxes.subtitle_appearance_panel),
+    "narrow layout should not squeeze both panels")
+assert(narrow_boxes.subtitle_popup_frame,
+    "narrow tabs should stay inside the shared popup frame")
+assert(narrow_boxes.subtitle_tab_tracks and narrow_boxes.subtitle_tab_appearance)
+local narrow_tabs_y = narrow_boxes.subtitle_tab_tracks.y1
+click_box("subtitle_tab_tracks")
+assert(state.subtitle_editor.active_panel == "tracks" and state.menu.open)
+assert(boxes().subtitle_tab_tracks.y1 == narrow_tabs_y,
+    "the tab row should stay fixed when switching between differently sized panels")
+click_box("subtitle_tab_appearance")
+assert(state.subtitle_editor.active_panel == "appearance" and state.menu.open)
+click_appearance("size_plus")
+local size_after_mouse = properties["sub-font-size"]
+menu_key("RIGHT")
+assert(properties["sub-font-size"] == size_after_mouse + 2,
+    "Left/Right should repeatedly adjust the focused inline value")
+menu_key("TAB")
+assert(state.subtitle_editor.active_panel == "tracks", "Tab should move focus between panels")
+menu_key("ESC")
+assert(not state.menu.open, "Escape should close the paired editor")
+
+observe("osd-dimensions", {w=1280,h=720})
+print("PASS: dual-panel subtitle editor, inline adjustments, presets, and responsive navigation")
 
 observe("media-title", "A {\\bord99} title\\Nnext\nline")
 tick()
