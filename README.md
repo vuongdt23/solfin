@@ -57,8 +57,9 @@ state (resume points, watched status) in sync.
   above 100% (130% max by default; this is not a clipping limiter), with a reference
   tick. Ordinary text subtitles temporarily move above visible controls. For supported SRT, VTT,
   and ASS/SSA text tracks, the Subtitles popup shows tracks on the left and a live Appearance
-  editor on the right. Font, size, text color, resting position, background-box color and opacity
-  are direct controls; Default, Dark box (75% black), Soft black (50%), Solid black (90%), and
+  editor on the right. Long track lists scroll within the track panel. Font, size, text color,
+  resting position, background-box color and opacity are direct controls; Default, Dark box
+  (75% black), Soft black (50%), Solid black (90%), and
   Warm charcoal presets are available without leaving the popup. The background box retains the
   configured outline and replaces the drop shadow; its color and opacity controls are disabled
   while the box is off. Narrow windows switch between Tracks and Appearance tabs. ASS/SSA styling

@@ -589,6 +589,10 @@ end
 --------------------------------------------------------------------------------
 
 local MENU = { row_h = 34, pad = 8, width = 320, title_h = 32, scroll_h = 28, top_margin = 76 }
+local SUBTITLE_MENU = {
+    row_h = 26, pad = 6, title_h = 26, scroll_h = 22, top_margin = MENU.top_margin,
+    max_track_rows = 5,
+}
 
 local function track_label(tr)
     local parts = {}
@@ -1049,65 +1053,75 @@ local function render_subtitle_editor(ass, a, W, bar_top)
     local anchor = hitboxes.subtitle
     local anchor_x = anchor and (anchor.x1 + anchor.x2) / 2 or W / 2
     local x1 = clamp(anchor_x - total_width / 2, edge, W - edge - total_width)
-    local y2 = bar_top - 12
-    local header_height = MENU.title_h + (dual and 0 or MENU.row_h)
-    local max_content_h = math.max(MENU.row_h,
-        bar_top - MENU.top_margin - header_height - MENU.pad - MENU.scroll_h - 12)
-    local max_rows = math.max(1, math.floor(max_content_h / MENU.row_h))
-    local desired_rows = math.max(1, #items, #entries)
-    local visible_rows = math.min(desired_rows, max_rows)
-    local track_max_scroll = math.max(0, #items - visible_rows)
-    local appearance_max_scroll = math.max(0, #entries - visible_rows)
+    local target_y2 = bar_top - 12
+    local header_height = SUBTITLE_MENU.title_h + (dual and 0 or SUBTITLE_MENU.row_h)
+    local max_content_h = math.max(SUBTITLE_MENU.row_h,
+        bar_top - SUBTITLE_MENU.top_margin - header_height - SUBTITLE_MENU.pad
+            - SUBTITLE_MENU.scroll_h - 12)
+    local max_rows = math.max(1, math.floor(max_content_h / SUBTITLE_MENU.row_h))
+    local track_visible_rows = math.min(#items, SUBTITLE_MENU.max_track_rows, max_rows)
+    local appearance_visible_rows = math.min(#entries, max_rows)
+    local track_max_scroll = math.max(0, #items - track_visible_rows)
+    local appearance_max_scroll = math.max(0, #entries - appearance_visible_rows)
     editor.track_scroll = clamp(editor.track_scroll or 0, 0, track_max_scroll)
     editor.appearance_scroll = clamp(editor.appearance_scroll or 0, 0, appearance_max_scroll)
-    editor.track_visible_count = visible_rows
-    editor.appearance_visible_count = visible_rows
+    editor.track_visible_count = track_visible_rows
+    editor.appearance_visible_count = appearance_visible_rows
     editor.track_total_count = #items
     editor.appearance_total_count = #entries
     editor.narrow = not dual
 
     local track_overflow = track_max_scroll > 0
     local appearance_overflow = appearance_max_scroll > 0
-    local footer_height = (track_overflow or appearance_overflow) and MENU.scroll_h or 0
-    local panel_height = header_height + visible_rows * MENU.row_h + MENU.pad + footer_height
-    local y1 = math.max(MENU.top_margin, y2 - panel_height)
+    local track_footer = track_overflow and SUBTITLE_MENU.scroll_h or 0
+    local appearance_footer = appearance_overflow and SUBTITLE_MENU.scroll_h or 0
+    local track_panel_height = header_height + track_visible_rows * SUBTITLE_MENU.row_h
+        + SUBTITLE_MENU.pad + track_footer
+    local appearance_panel_height = header_height + appearance_visible_rows * SUBTITLE_MENU.row_h
+        + SUBTITLE_MENU.pad + appearance_footer
+    local panel_height = math.max(track_panel_height, appearance_panel_height)
+    local panel_y1 = math.max(SUBTITLE_MENU.top_margin, target_y2 - panel_height)
+    local track_y2 = panel_y1 + track_panel_height
+    local appearance_y2 = panel_y1 + appearance_panel_height
+    local menu_y2 = dual and panel_y1 + panel_height
+        or (editor.active_panel == "tracks" and track_y2 or appearance_y2)
     local x2 = x1 + total_width
-    hitboxes.menu_area = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+    hitboxes.menu_area = { x1 = x1, y1 = panel_y1, x2 = x2, y2 = menu_y2 }
 
-    local function panel_background(px1, px2, title)
+    local function panel_background(px1, px2, py1, py2, title)
         ass:new_event()
         ass:append(shape_style(COL.black, a(0x14)))
         ass:pos(0, 0)
-        ass:draw_start(); ass:round_rect_cw(px1, y1, px2, y2, 12); ass:draw_stop()
+        ass:draw_start(); ass:round_rect_cw(px1, py1, px2, py2, 12); ass:draw_stop()
 
         ass:new_event()
-        ass:append(string.format("{\\an4\\fs20\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
+        ass:append(string.format("{\\an4\\fs16\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
             DS.font, COL.white, a(0x30)))
-        ass:pos(px1 + 16, y1 + MENU.title_h / 2 + 2)
+        ass:pos(px1 + 16, py1 + SUBTITLE_MENU.title_h / 2 + 2)
         ass:append(title)
     end
 
-    local function tab_button(name, label, bx1, bx2, selected)
-        local by1, by2 = y1 + MENU.title_h, y1 + header_height
-        local box = { x1 = bx1, y1 = by1, x2 = bx2, y2 = by2 }
-        add_editor_hitbox(name, box)
+    local function tab_button(name, label, bx1, bx2, py1, selected)
+        local by1, by2 = py1 + SUBTITLE_MENU.title_h, py1 + header_height
+        add_editor_hitbox(name, { x1 = bx1, y1 = by1, x2 = bx2, y2 = by2 })
         local hovered = editor.active_panel == (name == "subtitle_tab_tracks" and "tracks" or "appearance")
             or state.hovered == name
         if hovered then
             ass:new_event(); ass:append(shape_style(COL.white, a(selected and 0xC0 or 0xD8)))
             ass:pos(0, 0); ass:draw_start()
-            ass:round_rect_cw(bx1 + 4, by1 + 3, bx2 - 4, by2 - 3, 7); ass:draw_stop()
+            ass:round_rect_cw(bx1 + 4, by1 + 2, bx2 - 4, by2 - 2, 6); ass:draw_stop()
         end
         ass:new_event()
-        ass:append(string.format("{\\an5\\fs15\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
+        ass:append(string.format("{\\an5\\fs13\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
             DS.font, selected and COL.accent or COL.white, a(selected and 0 or 0x30)))
         ass:pos((bx1 + bx2) / 2, (by1 + by2) / 2)
         ass:append(label)
     end
 
-    local function draw_scroll_controls(px1, px2, name_prefix, can_scroll, scroll, max_scroll)
+    local function draw_scroll_controls(px1, px2, py2, footer_height, name_prefix,
+                                        can_scroll, scroll, max_scroll)
         if footer_height == 0 then return end
-        local sy1, sy2 = y2 - footer_height, y2
+        local sy1, sy2 = py2 - footer_height, py2
         ass:new_event(); ass:append(shape_style(COL.white, a(0xDD))); ass:pos(0, 0)
         ass:draw_start(); ass:rect_cw(px1 + 10, sy1, px2 - 10, sy1 + 1); ass:draw_stop()
         if not can_scroll then return end
@@ -1121,50 +1135,49 @@ local function render_subtitle_editor(ass, a, W, bar_top)
         if state.hovered == down_name and scroll < max_scroll then down_color = COL.accent end
         for _, entry in ipairs({ { "▲", up_color, 0.25 }, { "▼", down_color, 0.75 } }) do
             ass:new_event()
-            ass:append(string.format("{\\an5\\fs16\\b1\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
+            ass:append(string.format("{\\an5\\fs14\\b1\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&}",
                 DS.font, entry[2], a(0)))
-            ass:pos(px1 + (px2 - px1) * entry[3], sy1 + MENU.scroll_h / 2 + 1)
+            ass:pos(px1 + (px2 - px1) * entry[3], sy1 + footer_height / 2 + 1)
             ass:append(entry[1])
         end
     end
 
-    local function draw_panel_rows(px1, px2, panel_kind)
-        local content_y = y1 + header_height
+    local function draw_panel_rows(px1, px2, panel_kind, py1, panel_header_height, visible_rows, first_line)
+        local content_y = py1 + panel_header_height
         local panel_active = editor.active_panel == panel_kind
-        local first_line = panel_kind == "tracks" and editor.track_scroll or editor.appearance_scroll
         local panel_items = panel_kind == "tracks" and items or entries
         for visual = 1, visible_rows do
             local index = first_line + visual
             local item = panel_items[index]
             if item then
-                local ry1 = content_y + (visual - 1) * MENU.row_h
-                local ry2 = ry1 + MENU.row_h
+                local ry1 = content_y + (visual - 1) * SUBTITLE_MENU.row_h
+                local ry2 = ry1 + SUBTITLE_MENU.row_h
                 if panel_kind == "tracks" then
                     local name = "subtitle_track_row_" .. tostring(item.index)
                     add_editor_hitbox(name, { x1 = px1, y1 = ry1, x2 = px2, y2 = ry2, item_index = item.index })
                     local is_focused = editor.track_focus == item.index and panel_active
                     if state.hovered == name or is_focused then
                         ass:new_event(); ass:append(shape_style(COL.white, a(0xC4))); ass:pos(0, 0)
-                        ass:draw_start(); ass:round_rect_cw(px1 + 6, ry1 + 3, px2 - 6, ry2 - 3, 8); ass:draw_stop()
+                        ass:draw_start(); ass:round_rect_cw(px1 + 5, ry1 + 2, px2 - 5, ry2 - 2, 7); ass:draw_stop()
                     end
                     if item.selected then
-                        ass:new_event(); ass:append(shape_style(COL.accent, a(0))); ass:pos(px1 + 22, (ry1 + ry2) / 2)
-                        ass:draw_start(); ass:round_rect_cw(-4, -4, 4, 4, 4); ass:draw_stop()
+                        ass:new_event(); ass:append(shape_style(COL.accent, a(0))); ass:pos(px1 + 20, (ry1 + ry2) / 2)
+                        ass:draw_start(); ass:round_rect_cw(-3.5, -3.5, 3.5, 3.5, 3.5); ass:draw_stop()
                     end
                     local label_color = item.selected and COL.accent or COL.white
                     ass:new_event()
-                    ass:append(string.format("{\\an4\\fs16\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                    ass:append(string.format("{\\an4\\fs14\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
                         DS.font, label_color, a(item.enabled == false and 0x86 or 0),
-                        math.floor(px1 + 40), math.floor(ry1), math.floor(px2 - 12), math.floor(ry2)))
-                    ass:pos(px1 + 40, (ry1 + ry2) / 2)
-                    ass:append(ass_text(fit_text(item.label, 16, px2 - px1 - 58)))
+                        math.floor(px1 + 36), math.floor(ry1), math.floor(px2 - 10), math.floor(ry2)))
+                    ass:pos(px1 + 36, (ry1 + ry2) / 2)
+                    ass:append(ass_text(fit_text(item.label, 14, px2 - px1 - 52)))
                 elseif item.kind == "status" then
                     ass:new_event()
-                    ass:append(string.format("{\\an4\\fs14\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
-                        DS.font, COL.white, a(0x35), math.floor(px1 + 14), math.floor(ry1),
-                        math.floor(px2 - 10), math.floor(ry2)))
-                    ass:pos(px1 + 14, (ry1 + ry2) / 2)
-                    ass:append(ass_text(fit_text(item.text, 14, px2 - px1 - 28)))
+                    ass:append(string.format("{\\an4\\fs12\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                        DS.font, COL.white, a(0x35), math.floor(px1 + 12), math.floor(ry1),
+                        math.floor(px2 - 9), math.floor(ry2)))
+                    ass:pos(px1 + 12, (ry1 + ry2) / 2)
+                    ass:append(ass_text(fit_text(item.text, 12, px2 - px1 - 24)))
                 else
                     local control = item.control
                     local control_index = item.control_index
@@ -1175,24 +1188,23 @@ local function render_subtitle_editor(ass, a, W, bar_top)
                     local buttons_x2 = px2 - 10
                     if focused_row then
                         ass:new_event(); ass:append(shape_style(COL.white, a(0xE4))); ass:pos(0, 0)
-                        ass:draw_start(); ass:round_rect_cw(px1 + 6, ry1 + 3, px2 - 6, ry2 - 3, 7); ass:draw_stop()
+                        ass:draw_start(); ass:round_rect_cw(px1 + 5, ry1 + 2, px2 - 5, ry2 - 2, 6); ass:draw_stop()
                     end
                     ass:new_event()
-                    ass:append(string.format("{\\an4\\fs13\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                    ass:append(string.format("{\\an4\\fs11\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
                         DS.font, COL.white, a(0x30), math.floor(label_x), math.floor(ry1),
                         math.floor(buttons_x1 - 3), math.floor(ry2)))
                     ass:pos(label_x, (ry1 + ry2) / 2)
-                    ass:append(ass_text(fit_text(control.label, 13, label_w)))
+                    ass:append(ass_text(fit_text(control.label, 11, label_w)))
                     local choices = control.choices or {}
-                    local choice_gap = 3
+                    local choice_gap = 2
                     local button_w = (#choices > 0 and (buttons_x2 - buttons_x1 - choice_gap * (#choices - 1)) / #choices or 0)
                     for choice_index, option in ipairs(choices) do
                         local bx1 = buttons_x1 + (choice_index - 1) * (button_w + choice_gap)
                         local bx2 = bx1 + button_w
                         local name = "appearance_" .. option.id
-                        local box = { x1 = bx1, y1 = ry1 + 3, x2 = bx2, y2 = ry2 - 3,
-                            enabled = option.enabled ~= false, selected = option.selected == true }
-                        add_editor_hitbox(name, box)
+                        add_editor_hitbox(name, { x1 = bx1, y1 = ry1 + 2, x2 = bx2, y2 = ry2 - 2,
+                            enabled = option.enabled ~= false, selected = option.selected == true })
                         editor.control_hit_actions[name] = {
                             choice = option, row_index = control_index, choice_index = choice_index,
                         }
@@ -1201,54 +1213,61 @@ local function render_subtitle_editor(ass, a, W, bar_top)
                             local fill = option.selected and COL.accent or COL.white
                             local alpha = option.selected and 0xA0 or 0xCF
                             ass:new_event(); ass:append(shape_style(fill, a(alpha))); ass:pos(0, 0)
-                            ass:draw_start(); ass:round_rect_cw(bx1, ry1 + 3, bx2, ry2 - 3, 6); ass:draw_stop()
+                            ass:draw_start(); ass:round_rect_cw(bx1, ry1 + 2, bx2, ry2 - 2, 5); ass:draw_stop()
                         end
-                        local text_color = option.enabled == false and COL.track
-                            or (option.selected and COL.white or COL.white)
                         local text_alpha = option.enabled == false and 0x70 or 0
                         ass:new_event()
-                        ass:append(string.format("{\\an5\\fs11\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
-                            DS.font, text_color, a(text_alpha), math.floor(bx1 + 2), math.floor(ry1 + 2),
+                        ass:append(string.format("{\\an5\\fs10\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
+                            DS.font, COL.white, a(text_alpha), math.floor(bx1 + 2), math.floor(ry1 + 2),
                             math.floor(bx2 - 2), math.floor(ry2 - 2)))
                         ass:pos((bx1 + bx2) / 2, (ry1 + ry2) / 2)
-                        ass:append(ass_text(fit_text(option.label, 11, button_w - 8)))
+                        ass:append(ass_text(fit_text(option.label, 10, button_w - 8)))
                     end
                 end
             end
         end
     end
 
-    local function draw_panel(px1, px2, panel_kind, title, can_scroll, scroll, max_scroll)
-        panel_background(px1, px2, title)
+    local function draw_panel(px1, px2, panel_kind, title, py1, py2, panel_header_height,
+                              visible_rows, can_scroll, scroll, max_scroll, footer_height)
+        panel_background(px1, px2, py1, py2, title)
         if not dual then
             local half = (px2 - px1) / 2
-            tab_button("subtitle_tab_tracks", "Tracks", px1, px1 + half, editor.active_panel == "tracks")
-            tab_button("subtitle_tab_appearance", "Appearance", px1 + half, px2, editor.active_panel == "appearance")
+            tab_button("subtitle_tab_tracks", "Tracks", px1, px1 + half, py1, editor.active_panel == "tracks")
+            tab_button("subtitle_tab_appearance", "Appearance", px1 + half, px2, py1,
+                editor.active_panel == "appearance")
         end
-        draw_panel_rows(px1, px2, panel_kind)
-        draw_scroll_controls(px1, px2, panel_kind == "tracks" and "subtitle_tracks" or "subtitle_appearance",
+        draw_panel_rows(px1, px2, panel_kind, py1, panel_header_height, visible_rows,
+            panel_kind == "tracks" and editor.track_scroll or editor.appearance_scroll)
+        draw_scroll_controls(px1, px2, py2, footer_height,
+            panel_kind == "tracks" and "subtitle_tracks" or "subtitle_appearance",
             can_scroll, scroll, max_scroll)
         hitboxes[panel_kind == "tracks" and "subtitle_tracks_panel" or "subtitle_appearance_panel"] = {
-            x1 = px1, y1 = y1, x2 = px2, y2 = y2,
+            x1 = px1, y1 = py1, x2 = px2, y2 = py2,
         }
     end
 
     if dual then
-        draw_panel(x1, x1 + panel_width, "tracks", "Subtitles", track_overflow,
-            editor.track_scroll, track_max_scroll)
-        draw_panel(x1 + panel_width + gap, x2, "appearance", "Appearance", appearance_overflow,
-            editor.appearance_scroll, appearance_max_scroll)
+        draw_panel(x1, x1 + panel_width, "tracks", "Subtitles", panel_y1, track_y2,
+            header_height, track_visible_rows, track_overflow, editor.track_scroll,
+            track_max_scroll, track_footer)
+        draw_panel(x1 + panel_width + gap, x2, "appearance", "Appearance", panel_y1, appearance_y2,
+            header_height, appearance_visible_rows, appearance_overflow, editor.appearance_scroll,
+            appearance_max_scroll, appearance_footer)
     else
-        hitboxes.subtitle_menu_panel = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
-        hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel = nil, nil
+        local visible_rows, can_scroll, scroll, max_scroll, footer_height, active_y2
         if editor.active_panel == "tracks" then
-            hitboxes.subtitle_tracks_panel = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
-            draw_panel(x1, x2, "tracks", "Subtitles", track_overflow, editor.track_scroll, track_max_scroll)
+            visible_rows, can_scroll, scroll, max_scroll, footer_height, active_y2 = track_visible_rows,
+                track_overflow, editor.track_scroll, track_max_scroll, track_footer, track_y2
+            hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel = nil, nil
         else
-            hitboxes.subtitle_appearance_panel = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
-            draw_panel(x1, x2, "appearance", "Appearance", appearance_overflow,
-                editor.appearance_scroll, appearance_max_scroll)
+            visible_rows, can_scroll, scroll, max_scroll, footer_height, active_y2 = appearance_visible_rows,
+                appearance_overflow, editor.appearance_scroll, appearance_max_scroll, appearance_footer, appearance_y2
+            hitboxes.subtitle_tracks_panel, hitboxes.subtitle_appearance_panel = nil, nil
         end
+        hitboxes.subtitle_menu_panel = { x1 = x1, y1 = panel_y1, x2 = x2, y2 = active_y2 }
+        draw_panel(x1, x2, editor.active_panel, editor.active_panel == "tracks" and "Subtitles" or "Appearance",
+            panel_y1, active_y2, header_height, visible_rows, can_scroll, scroll, max_scroll, footer_height)
     end
 end
 

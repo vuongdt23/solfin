@@ -223,6 +223,12 @@ assert(state.subtitle_editor and state.subtitle_editor.active_panel == "tracks"
     "focus should start on the selected track")
 assert(panel_boxes.subtitle_tracks_panel.x2 < panel_boxes.subtitle_appearance_panel.x1,
     "the track list must be left of and separate from Appearance")
+local track_panel_height = panel_boxes.subtitle_tracks_panel.y2 - panel_boxes.subtitle_tracks_panel.y1
+local appearance_panel_height = panel_boxes.subtitle_appearance_panel.y2 - panel_boxes.subtitle_appearance_panel.y1
+assert(track_panel_height < appearance_panel_height,
+    "the short track list should not stretch to the Appearance panel height")
+assert(appearance_panel_height <= 280,
+    "compact Appearance rows should leave more of the video visible")
 assert(has_menu_item("Off") and has_menu_item("EN  ·  English"),
     "the left panel should retain track rows and Off")
 for _, name in ipairs({"preset_default", "preset_dark_box", "preset_soft_black", "preset_solid_black",
@@ -339,6 +345,8 @@ for id=1,30 do
 end
 observe("track-list", long_tracks)
 tick()
+assert(state.subtitle_editor.track_visible_count == 5 and #state.menu.items == 31,
+    "the track list should cap at five visible rows and scroll the remaining tracks")
 local appearance_scroll_before = state.subtitle_editor.appearance_scroll
 local track_scroll_before = state.subtitle_editor.track_scroll
 scroll_inside("subtitle_tracks_panel", "wheel_down")
@@ -359,6 +367,11 @@ local narrow_boxes = boxes()
 assert(not (narrow_boxes.subtitle_tracks_panel and narrow_boxes.subtitle_appearance_panel),
     "narrow layout should not squeeze both panels")
 assert(narrow_boxes.subtitle_tab_tracks and narrow_boxes.subtitle_tab_appearance)
+local narrow_tabs_y = narrow_boxes.subtitle_tab_tracks.y1
+click_box("subtitle_tab_tracks")
+assert(state.subtitle_editor.active_panel == "tracks" and state.menu.open)
+assert(boxes().subtitle_tab_tracks.y1 == narrow_tabs_y,
+    "the tab row should stay fixed when switching between differently sized panels")
 click_box("subtitle_tab_appearance")
 assert(state.subtitle_editor.active_panel == "appearance" and state.menu.open)
 click_appearance("size_plus")
