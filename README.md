@@ -54,8 +54,12 @@ state (resume points, watched status) in sync.
   **More controls** menu.
   Menus support ↑/↓, Enter and Escape. The volume slider supports configured boost
   above 100% (130% max by default; this is not a clipping limiter), with a reference
-  tick. Ordinary text subtitles temporarily move above visible controls; authored
-  ASS/SSA and bitmap tracks retain their positioning.
+  tick. Ordinary text subtitles temporarily move above visible controls. The Subtitles menu adds
+  an Appearance popup for selected SRT, VTT, and ASS/SSA text tracks: font, size, text color,
+  resting position, and a configurable background box. The box retains the configured outline,
+  replaces the drop shadow, and supports color and opacity choices. ASS/SSA styling remains
+  authored unless the viewer explicitly enables the override, which can change placement and
+  effects. Reset returns to Solfin’s effective mpv defaults, including user overrides. Burned-in and bitmap subtitles cannot be restyled.
 - **External mpv, isolated config and writable state** — Solfin uses its bundled
   `--config-dir` and directs watch-later files and mpv caches to Solfin-owned
   Application Support directories; your personal `~/.config/mpv` is not used.

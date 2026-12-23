@@ -4,6 +4,17 @@ local observers, sections, calls, events, messages, enabled = {}, {}, {}, {}, {}
 local mouse_x, mouse_y, now = 0, 0, 1
 local function noop() end
 local function record(...) calls[#calls + 1] = {...} end
+local properties = {
+    ["sub-font"] = "sans-serif", ["sub-font-size"] = 36,
+    ["sub-color"] = "#FFFFFFFF", ["sub-pos"] = 98,
+    ["sub-border-style"] = "outline-and-shadow", ["sub-back-color"] = "#E0000000",
+    ["sub-outline-color"] = "#FF101010", ["sub-outline-size"] = 0.75,
+    ["sub-shadow-offset"] = 2.0, ["sub-ass-override"] = "no",
+}
+local function set_property(name, value)
+    record(name, value)
+    properties[name] = value
+end
 local timer, overlay
 package.preload["mp.assdraw"] = function()
     return {ass_new = function()
@@ -17,7 +28,15 @@ package.preload["mp.utils"] = function() return {parse_json = function()
     return {available=true, disabled=false, width=256, height=144}
 end} end
 mp = {
-    set_property = record, set_property_number = record, set_property_native = record,
+    set_property = set_property, set_property_number = set_property, set_property_native = set_property,
+    get_property = function(name, default)
+        local value = properties[name]
+        return value == nil and default or tostring(value)
+    end,
+    get_property_number = function(name, default)
+        local value = properties[name]
+        return value == nil and default or tonumber(value)
+    end,
     commandv = record, command_native_async = noop,
     command_native = function(command)
         if command[1] == "escape-ass" then
@@ -53,6 +72,7 @@ local function captured(fn, wanted)
 end
 local state = assert(captured(timer.callback, "state"))
 local render = assert(captured(timer.callback, "render"))
+local keys
 local function boxes() return assert(captured(render, "hitboxes")) end
 local function observe(name, value) observers[name](name, value) end
 local function tick(dt) now = now + (dt or 0); timer.callback() end
@@ -66,6 +86,43 @@ local function click(x, y) move(x,y); mouse[3](); mouse[2](); tick() end
 local function click_box(name)
     local b = assert(boxes()[name], name)
     click((b.x1+b.x2)/2, (b.y1+b.y2)/2)
+end
+local function menu_has(label)
+    tick()
+    for _, item in ipairs(state.menu.items or {}) do
+        if item.label == label then return true end
+    end
+    return false
+end
+local function menu_selected(label)
+    tick()
+    for _, item in ipairs(state.menu.items or {}) do
+        if item.label == label then return item.selected == true end
+    end
+    return false
+end
+local function click_menu_item(label)
+    tick()
+    local index
+    for i, item in ipairs(state.menu.items or {}) do
+        if item.label == label then index = i; break end
+    end
+    assert(index, "missing menu item: " .. label)
+    local first, count = state.menu.visible_start or 1, state.menu.visible_count or #state.menu.items
+    if index < first or index >= first + count then
+        state.menu.scroll = math.max(0, math.min(index - 1, #state.menu.items - count))
+        tick()
+        first = state.menu.visible_start
+    end
+    click_box("menu_row_" .. (index - first + 1))
+end
+local function open_appearance_menu()
+    if state.menu.open then keys[1][2](); tick() end
+    if not state.visible then move(640, 360); tick(0.3) end
+    click_box("subtitle")
+    assert(menu_has("Appearance ›"), "supported selected text track should expose Appearance")
+    click_menu_item("Appearance ›")
+    assert(state.menu.kind == "appearance", "Appearance should open its own popup")
 end
 local function last_is(a,b) local c=calls[#calls]; return c and c[1]==a and c[2]==b end
 observe("osd-dimensions", {w=1280,h=720})
@@ -105,7 +162,7 @@ observe("track-list", {{type="sub",id=1,title="English",codec="subrip",selected=
     {type="audio",id=2,title="Stereo",lang="en",codec="aac",selected=true}})
 click_box("subtitle")
 assert(enabled["solfin-osc-menu"])
-local keys = sections["solfin-osc-menu"]
+keys = sections["solfin-osc-menu"]
 keys[3][2](); keys[4][2]()
 assert(last_is("sid", "no") and not enabled["solfin-osc-menu"])
 click_box("audio"); tick(); keys[1][2](); assert(not state.menu.open)
@@ -136,6 +193,150 @@ assert(not state.visible and last_is("sub-pos",98), "hide restores subtitle posi
 move(640,360); tick(0.3)
 assert(timer.timeout==0.1, "static controls must not render at 60 Hz")
 print("PASS: fade reversal, subtitle restoration and idle scheduling")
+
+-- Only selected text tracks can be styled; burned-in/bitmap captions are not tracks.
+observe("track-list", {})
+click_box("subtitle")
+assert(not menu_has("Appearance ›"), "no selected subtitle must not expose Appearance")
+keys[1][2](); tick()
+observe("track-list", {{type="sub",id=9,title="PGS",codec="hdmv_pgs_subtitle",selected=true}})
+click_box("subtitle")
+assert(not menu_has("Appearance ›"), "bitmap subtitles must not expose Appearance")
+keys[1][2](); tick()
+for _, codec in ipairs({"srt", "webvtt", "ssa"}) do
+    observe("track-list", {{type="sub",id=1,title=codec,codec=codec,selected=true}})
+    open_appearance_menu()
+    keys[1][2](); tick()
+end
+observe("track-list", {{type="sub",id=1,title="English",codec="subrip",selected=true}})
+open_appearance_menu()
+for _, label in ipairs({"Preset ›", "Font ›", "Text size: 36 ›", "Text color ›", "Position: 98% ›", "Background box ›", "Reset appearance"}) do
+    assert(menu_has(label), "Appearance should expose " .. label)
+end
+keys[3][2](); keys[4][2]()
+assert(state.menu.kind == "appearance_presets", "keyboard selection should enter nested appearance menus")
+keys[1][2](); tick()
+open_appearance_menu()
+click_menu_item("Background box ›")
+click_menu_item("Opacity ›")
+assert(menu_selected("Current: 88%"), "the configured starting opacity should be visible")
+keys[1][2](); tick()
+open_appearance_menu()
+
+-- The contrast preset uses mpv's background box while retaining configured outline.
+click_menu_item("Preset ›")
+assert(state.menu.kind == "appearance_presets")
+assert(menu_selected("Default"), "Default preset should be selected at configured values")
+click_menu_item("Dark box")
+assert(properties["sub-border-style"] == "background-box")
+assert(properties["sub-back-color"] == "#BF000000", "Dark box should set 75% opaque black")
+assert(properties["sub-outline-size"] == 0.75 and properties["sub-outline-color"] == "#FF101010",
+    "background box should retain the configured outline")
+assert(properties["sub-shadow-offset"] == 2.0, "background box should retain configured spacing")
+
+open_appearance_menu()
+click_menu_item("Background box ›")
+assert(state.menu.kind == "appearance_background")
+click_menu_item("Background color ›")
+click_menu_item("Navy")
+assert(properties["sub-back-color"] == "#BF102040", "changing box color should preserve opacity")
+open_appearance_menu()
+click_menu_item("Background box ›")
+click_menu_item("Background color ›")
+assert(menu_selected("Navy"), "the active background color should be selected")
+keys[1][2](); tick()
+open_appearance_menu()
+click_menu_item("Background box ›")
+click_menu_item("Opacity ›")
+click_menu_item("25%")
+assert(properties["sub-back-color"] == "#40102040", "opacity selection should preserve box color")
+open_appearance_menu()
+click_menu_item("Background box ›")
+click_menu_item("Opacity ›")
+assert(menu_selected("25%"), "the active background opacity should be selected")
+keys[1][2](); tick()
+open_appearance_menu()
+click_menu_item("Background box ›")
+click_menu_item("Disable background box")
+assert(properties["sub-border-style"] == "outline-and-shadow")
+assert(properties["sub-back-color"] == "#E0000000")
+assert(properties["sub-outline-size"] == 0.75 and properties["sub-shadow-offset"] == 2.0)
+
+open_appearance_menu()
+click_menu_item("Font ›")
+click_menu_item("Inter")
+assert(properties["sub-font"] == "Inter")
+open_appearance_menu()
+click_menu_item("Font ›")
+assert(menu_selected("Inter"), "the active font should be selected")
+keys[1][2](); tick()
+open_appearance_menu()
+click_menu_item("Text size: 36 ›")
+click_menu_item("Larger (+2)")
+assert(properties["sub-font-size"] == 38, "size increase should apply immediately")
+open_appearance_menu()
+click_menu_item("Reset appearance")
+assert(properties["sub-font"] == "sans-serif" and properties["sub-font-size"] == 36)
+open_appearance_menu()
+click_menu_item("Text color ›")
+click_menu_item("Yellow")
+assert(properties["sub-color"] == "#FFFFFF00")
+open_appearance_menu()
+click_menu_item("Text color ›")
+assert(menu_selected("Yellow"), "the active text color should be selected")
+keys[1][2](); tick()
+open_appearance_menu()
+click_menu_item("Preset ›")
+assert(not menu_selected("Default"), "Default should not appear selected after a text color change")
+keys[1][2](); tick()
+open_appearance_menu()
+click_menu_item("Position: 98% ›")
+click_menu_item("Raise (5%)")
+assert(properties["sub-pos"] == 86, "OSC should temporarily lift position while controls are visible")
+state.menu.open=false; observe("pause",false); move(640,360); tick(2); tick(0.3)
+assert(not state.visible and properties["sub-pos"] == 93,
+    "position control should restore the requested base after OSC hides")
+
+-- ASS/SSA keeps its authored style until the viewer opts into overriding it.
+observe("track-list", {{type="sub",id=2,title="Styled",codec="ass",selected=true}})
+assert(properties["sub-ass-override"] == "no")
+open_appearance_menu()
+assert(menu_has("May change ASS layout/effects"), "ASS override should warn before enabling")
+assert(menu_has("Enable ASS override"))
+click_menu_item("Enable ASS override")
+assert(properties["sub-ass-override"] == "force")
+open_appearance_menu()
+click_menu_item("Reset appearance")
+assert(properties["sub-font"] == "sans-serif" and properties["sub-font-size"] == 36)
+assert(properties["sub-color"] == "#FFFFFFFF" and properties["sub-pos"] == 98)
+assert(properties["sub-border-style"] == "outline-and-shadow" and properties["sub-back-color"] == "#E0000000")
+assert(properties["sub-outline-color"] == "#FF101010" and properties["sub-outline-size"] == 0.75)
+assert(properties["sub-shadow-offset"] == 2.0)
+assert(properties["sub-ass-override"] == "no", "Reset should restore authored ASS styling")
+
+-- A queued title must not inherit appearance edits from the previous item.
+observe("track-list", {{type="sub",id=1,title="English",codec="subrip",selected=true}})
+open_appearance_menu()
+click_menu_item("Preset ›")
+click_menu_item("Dark box")
+events["start-file"]()
+assert(properties["sub-font"] == "sans-serif" and properties["sub-font-size"] == 36)
+assert(properties["sub-color"] == "#FFFFFFFF" and state.subtitle_base == 98)
+assert(properties["sub-pos"] == 86, "visible OSC should keep its temporary text-subtitle lift")
+assert(properties["sub-border-style"] == "outline-and-shadow" and properties["sub-ass-override"] == "no")
+assert(properties["sub-outline-color"] == "#FF101010" and properties["sub-outline-size"] == 0.75)
+assert(properties["sub-shadow-offset"] == 2.0)
+open_appearance_menu()
+click_menu_item("Preset ›")
+click_menu_item("Dark box")
+events["end-file"]()
+assert(not state.menu.open, "end-file should close the stale appearance popup")
+assert(properties["sub-font"] == "sans-serif" and properties["sub-font-size"] == 36)
+assert(properties["sub-color"] == "#FFFFFFFF" and state.subtitle_base == 98)
+assert(properties["sub-border-style"] == "outline-and-shadow" and properties["sub-ass-override"] == "no")
+assert(properties["sub-outline-color"] == "#FF101010" and properties["sub-outline-size"] == 0.75)
+assert(properties["sub-shadow-offset"] == 2.0)
+print("PASS: subtitle appearance, track eligibility, ASS opt-in and resets")
 
 observe("media-title", "A {\\bord99} title\\Nnext\nline")
 tick()

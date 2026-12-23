@@ -607,53 +607,332 @@ local function speed_text(v)
 end
 
 local open_menu
+
+-- mpv loads the user's include after Solfin's bundled mpv.conf. Capture effective
+-- values once so Reset and media transitions honor those configured overrides.
+local APPEARANCE_DEFAULTS = {
+    ["sub-font"] = mp.get_property("sub-font", "sans-serif"),
+    ["sub-font-size"] = mp.get_property_number("sub-font-size", 36) or 36,
+    ["sub-color"] = mp.get_property("sub-color", "#FFFFFFFF"),
+    ["sub-pos"] = mp.get_property_number("sub-pos", 98) or 98,
+    ["sub-border-style"] = mp.get_property("sub-border-style", "outline-and-shadow"),
+    ["sub-back-color"] = mp.get_property("sub-back-color", "#E0000000"),
+    ["sub-outline-color"] = mp.get_property("sub-outline-color", "#FF000000"),
+    ["sub-outline-size"] = mp.get_property_number("sub-outline-size", 0.5) or 0.5,
+    ["sub-shadow-offset"] = mp.get_property_number("sub-shadow-offset", 1.5) or 1.5,
+    ["sub-ass-override"] = mp.get_property("sub-ass-override", "no"),
+}
+local APPEARANCE_DEFAULT_ORDER = {
+    "sub-font", "sub-font-size", "sub-color", "sub-border-style", "sub-back-color",
+    "sub-outline-color", "sub-outline-size", "sub-shadow-offset", "sub-ass-override", "sub-pos",
+}
+local APPEARANCE_TEXT_CODECS = {
+    subrip = true, srt = true, webvtt = true, text = true, mov_text = true, ass = true, ssa = true,
+}
+local APPEARANCE_FONTS = { "sans-serif", "Inter", "Arial", "monospace" }
+local APPEARANCE_TEXT_COLORS = {
+    { label = "White", value = "#FFFFFFFF" },
+    { label = "Warm white", value = "#FFFFE8D0" },
+    { label = "Yellow", value = "#FFFFFF00" },
+    { label = "Cyan", value = "#FF00FFFF" },
+}
+local APPEARANCE_BACKGROUND_COLORS = {
+    { label = "Black", rgb = "000000" },
+    { label = "Charcoal", rgb = "202020" },
+    { label = "Navy", rgb = "102040" },
+}
+local APPEARANCE_OPACITY = {
+    { label = "25%", alpha = "40" },
+    { label = "50%", alpha = "80" },
+    { label = "75%", alpha = "BF" },
+    { label = "90%", alpha = "E6" },
+}
+
+local function subtitle_property(name)
+    return mp.get_property(name, tostring(APPEARANCE_DEFAULTS[name] or ""))
+end
+
+local function subtitle_number_property(name)
+    return mp.get_property_number(name, APPEARANCE_DEFAULTS[name]) or APPEARANCE_DEFAULTS[name]
+end
+
+local function selected_subtitle_track()
+    for _, tr in ipairs(state.sub_tracks) do
+        if tr.selected then return tr end
+    end
+end
+
+local function supported_subtitle_track()
+    local tr = selected_subtitle_track()
+    local codec = tr and tostring(tr.codec or ""):lower()
+    if tr and APPEARANCE_TEXT_CODECS[codec] then return tr end
+end
+
+local function selected_subtitle_is_ass()
+    local tr = selected_subtitle_track()
+    local codec = tr and tostring(tr.codec or ""):lower()
+    return codec == "ass" or codec == "ssa"
+end
+
+local function subtitle_appearance_is_default()
+    for _, name in ipairs(APPEARANCE_DEFAULT_ORDER) do
+        local expected = APPEARANCE_DEFAULTS[name]
+        local actual
+        if name == "sub-pos" then
+            actual = state.subtitle_base or subtitle_number_property(name)
+        elseif type(expected) == "number" then
+            actual = subtitle_number_property(name)
+        else
+            actual = subtitle_property(name)
+        end
+        if type(expected) == "number" then
+            if not actual or math.abs(actual - expected) > 0.01 then return false end
+        elseif tostring(actual):upper() ~= tostring(expected):upper() then
+            return false
+        end
+    end
+    return true
+end
+
+local function set_subtitle_property(name, value)
+    if type(value) == "number" then mp.set_property_number(name, value)
+    else mp.set_property(name, value) end
+end
+
+local function reset_subtitle_appearance()
+    for _, name in ipairs(APPEARANCE_DEFAULT_ORDER) do
+        set_subtitle_property(name, APPEARANCE_DEFAULTS[name])
+    end
+    state.subtitle_base = APPEARANCE_DEFAULTS["sub-pos"]
+    state.subtitle_applied = nil
+    update_subtitle_position()
+    request_tick()
+end
+
+local function reset_subtitle_appearance_for_item()
+    state.menu.open = false
+    state.menu.kind = nil
+    state.menu.items = {}
+    state.menu.scroll = 0
+    state.menu_focus = nil
+    mp.disable_key_bindings("solfin-osc-menu")
+    reset_subtitle_appearance()
+end
+
+local function set_subtitle_base_position(value)
+    state.subtitle_base = clamp(value, 0, 100)
+    state.subtitle_applied = nil
+    update_subtitle_position()
+    request_tick()
+end
+
+local function current_background_color()
+    local value = tostring(subtitle_property("sub-back-color"))
+    local alpha, rgb = value:match("^#(%x%x)(%x%x%x%x%x%x)$")
+    return alpha or "E0", rgb or "000000"
+end
+
+local function set_background_color(rgb)
+    local alpha = current_background_color()
+    mp.set_property("sub-back-color", "#" .. alpha .. rgb)
+end
+
+local function open_appearance_menu(kind)
+    open_menu(kind or "appearance")
+end
+
 local function build_menu_items(kind)
     local items = {}
+    local function add_item(label, apply, selected, enabled)
+        local item = { label = label }
+        if apply then item.apply = apply end
+        if selected ~= nil then item.selected = selected end
+        if enabled == false then item.enabled = false end
+        items[#items + 1] = item
+    end
+
     if kind == "more" then
-        local function add(label, apply, enabled)
-            items[#items + 1] = {label = label, apply = apply, enabled = enabled ~= false}
-        end
-        add("Audio", function() open_menu("audio") end)
-        add("Subtitles", function() open_menu("subtitle") end)
-        add("Playback speed", function() open_menu("speed") end)
-        add("Playback information", function() mp.commandv("script-binding", "stats/display-stats-toggle") end)
-        add((state.time_pos or 0) > 5 and "Restart" or "Previous episode",
+        add_item("Audio", function() open_menu("audio") end)
+        add_item("Subtitles", function() open_menu("subtitle") end)
+        add_item("Playback speed", function() open_menu("speed") end)
+        add_item("Playback information", function() mp.commandv("script-binding", "stats/display-stats-toggle") end)
+        add_item((state.time_pos or 0) > 5 and "Restart" or "Previous episode",
             function() mp.commandv("script-message", "solfin-prev"); feedback("Restart / Previous episode") end,
-            state.queue_index > 0 or (state.time_pos or 0) > 5)
-        add("Next episode", function() mp.commandv("script-message", "solfin-next"); feedback("Next episode") end,
-            state.queue_index + 1 < state.queue_count)
-        add("Volume −5%", function() mp.commandv("add", "volume", -5) end)
-        add("Volume +5%", function()
+            nil, state.queue_index > 0 or (state.time_pos or 0) > 5)
+        add_item("Next episode", function() mp.commandv("script-message", "solfin-next"); feedback("Next episode") end,
+            nil, state.queue_index + 1 < state.queue_count)
+        add_item("Volume −5%", function() mp.commandv("add", "volume", -5) end)
+        add_item("Volume +5%", function()
             mp.commandv("add", "volume", 5)
             mp.set_property_native("mute", false)
         end)
     elseif kind == "speed" then
         for _, v in ipairs(SPEEDS) do
-            items[#items + 1] = {
-                label = speed_text(v) .. (v == 1.0 and "   Normal" or ""),
-                selected = math.abs(state.speed - v) < 0.01,
-                apply = function() mp.set_property_number("speed", v) end,
-            }
+            local speed = v
+            add_item(speed_text(speed) .. (speed == 1.0 and "   Normal" or ""),
+                function() mp.set_property_number("speed", speed) end,
+                math.abs(state.speed - speed) < 0.01)
         end
     elseif kind == "audio" then
         for _, tr in ipairs(state.audio_tracks) do
-            items[#items + 1] = { label = track_label(tr), selected = tr.selected,
-                apply = function() mp.set_property_number("aid", tr.id) end }
+            local track = tr
+            add_item(track_label(track), function() mp.set_property_number("aid", track.id) end, track.selected)
         end
     elseif kind == "subtitle" then
         local none = true
         for _, tr in ipairs(state.sub_tracks) do if tr.selected then none = false end end
-        items[#items + 1] = { label = "Off", selected = none,
-            apply = function() mp.set_property("sid", "no") end }
+        add_item("Off", function() mp.set_property("sid", "no") end, none)
         for _, tr in ipairs(state.sub_tracks) do
-            items[#items + 1] = { label = track_label(tr), selected = tr.selected,
-                apply = function() mp.set_property_number("sid", tr.id) end }
+            local track = tr
+            add_item(track_label(track), function() mp.set_property_number("sid", track.id) end, track.selected)
+        end
+        if supported_subtitle_track() then
+            add_item("Appearance ›", function() open_appearance_menu() end)
+        end
+    elseif kind == "appearance" then
+        local track = supported_subtitle_track()
+        if not track then
+            add_item("No selectable text subtitle", nil, nil, false)
+        else
+            local is_ass = selected_subtitle_is_ass()
+            local override = subtitle_property("sub-ass-override")
+            local ass_override_enabled = override ~= "no"
+            if is_ass and not ass_override_enabled then
+                add_item("May change ASS layout/effects", nil, nil, false)
+                add_item("Enable ASS override", function()
+                    mp.set_property("sub-ass-override", "force")
+                    open_menu("appearance")
+                end)
+                add_item("Reset appearance", reset_subtitle_appearance)
+            else
+                add_item("Preset ›", function() open_menu("appearance_presets") end)
+                add_item("Font ›", function() open_menu("appearance_font") end)
+                add_item(string.format("Text size: %.0f ›", subtitle_number_property("sub-font-size")),
+                    function() open_menu("appearance_size") end)
+                add_item("Text color ›", function() open_menu("appearance_text_color") end)
+                add_item(string.format("Position: %d%% ›", math.floor((state.subtitle_base or subtitle_number_property("sub-pos")) + 0.5)),
+                    function() open_menu("appearance_position") end)
+                add_item("Background box ›", function() open_menu("appearance_background") end,
+                    subtitle_property("sub-border-style") == "background-box")
+                if is_ass then
+                    add_item("Disable ASS override", function()
+                        mp.set_property("sub-ass-override", "no")
+                        open_menu("appearance")
+                    end)
+                end
+                add_item("Reset appearance", reset_subtitle_appearance)
+            end
+        end
+    elseif kind == "appearance_presets" then
+        add_item("Default", reset_subtitle_appearance, subtitle_appearance_is_default())
+        add_item("Dark box", function()
+            mp.set_property("sub-border-style", "background-box")
+            mp.set_property("sub-back-color", "#BF000000")
+            mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
+            open_menu("appearance_presets")
+        end, subtitle_property("sub-border-style") == "background-box"
+            and select(1, current_background_color()) == "BF"
+            and select(2, current_background_color()) == "000000")
+    elseif kind == "appearance_font" then
+        local current = subtitle_property("sub-font")
+        for _, value in ipairs(APPEARANCE_FONTS) do
+            local font = value
+            add_item(font, function()
+                mp.set_property("sub-font", font)
+                open_menu("appearance")
+            end, current == font)
+        end
+    elseif kind == "appearance_size" then
+        local current = clamp(subtitle_number_property("sub-font-size"), 24, 60)
+        add_item(string.format("Current: %.0f pt", current), nil, nil, false)
+        add_item("Smaller (−2)", function()
+            mp.set_property_number("sub-font-size", clamp(current - 2, 24, 60))
+            open_menu("appearance_size")
+        end, nil, current > 24)
+        add_item("Larger (+2)", function()
+            mp.set_property_number("sub-font-size", clamp(current + 2, 24, 60))
+            open_menu("appearance_size")
+        end, nil, current < 60)
+    elseif kind == "appearance_text_color" then
+        local current = subtitle_property("sub-color"):upper()
+        for _, entry in ipairs(APPEARANCE_TEXT_COLORS) do
+            local color = entry
+            add_item(color.label, function()
+                mp.set_property("sub-color", color.value)
+                open_menu("appearance")
+            end, current == color.value)
+        end
+    elseif kind == "appearance_position" then
+        local current = clamp(state.subtitle_base or subtitle_number_property("sub-pos"), 0, 100)
+        add_item(string.format("Resting position: %d%%", math.floor(current + 0.5)), nil, nil, false)
+        add_item("Raise (5%)", function()
+            set_subtitle_base_position(current - 5)
+            open_menu("appearance_position")
+        end, nil, current > 0)
+        add_item("Lower (5%)", function()
+            set_subtitle_base_position(current + 5)
+            open_menu("appearance_position")
+        end, nil, current < 100)
+        add_item("Reset position", function()
+            set_subtitle_base_position(APPEARANCE_DEFAULTS["sub-pos"])
+            open_menu("appearance_position")
+        end, nil, current ~= APPEARANCE_DEFAULTS["sub-pos"])
+    elseif kind == "appearance_background" then
+        local is_enabled = subtitle_property("sub-border-style") == "background-box"
+        add_item(is_enabled and "Disable background box" or "Enable background box", function()
+            if is_enabled then
+                mp.set_property("sub-border-style", APPEARANCE_DEFAULTS["sub-border-style"])
+                mp.set_property("sub-back-color", APPEARANCE_DEFAULTS["sub-back-color"])
+                mp.set_property("sub-outline-color", APPEARANCE_DEFAULTS["sub-outline-color"])
+                mp.set_property_number("sub-outline-size", APPEARANCE_DEFAULTS["sub-outline-size"])
+                mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
+            else
+                mp.set_property("sub-border-style", "background-box")
+                mp.set_property_number("sub-shadow-offset", APPEARANCE_DEFAULTS["sub-shadow-offset"])
+            end
+            open_menu("appearance_background")
+        end, is_enabled)
+        add_item("Background color ›", function() open_menu("appearance_background_color") end)
+        add_item("Opacity ›", function() open_menu("appearance_background_opacity") end)
+    elseif kind == "appearance_background_color" then
+        local _, current_rgb = current_background_color()
+        for _, entry in ipairs(APPEARANCE_BACKGROUND_COLORS) do
+            local color = entry
+            add_item(color.label, function()
+                set_background_color(color.rgb)
+                open_menu("appearance_background_color")
+            end, current_rgb == color.rgb)
+        end
+    elseif kind == "appearance_background_opacity" then
+        local current_alpha, current_rgb = current_background_color()
+        current_alpha = current_alpha:upper()
+        local has_current_choice = false
+        for _, opacity in ipairs(APPEARANCE_OPACITY) do
+            if opacity.alpha == current_alpha then has_current_choice = true end
+        end
+        if not has_current_choice then
+            local percent = math.floor((tonumber(current_alpha, 16) or 0) / 255 * 100 + 0.5)
+            add_item(string.format("Current: %d%%", percent), nil, true, false)
+        end
+        for _, entry in ipairs(APPEARANCE_OPACITY) do
+            local opacity = entry
+            add_item(opacity.label, function()
+                mp.set_property("sub-back-color", "#" .. opacity.alpha .. current_rgb)
+                open_menu("appearance_background_opacity")
+            end, current_alpha == opacity.alpha)
         end
     end
     return items
 end
 
-local MENU_TITLES = { audio = "Audio", subtitle = "Subtitles", speed = "Playback speed", more = "More controls" }
+local MENU_TITLES = {
+    audio = "Audio", subtitle = "Subtitles", speed = "Playback speed", more = "More controls",
+    appearance = "Subtitle appearance", appearance_presets = "Subtitle presets",
+    appearance_font = "Subtitle font", appearance_size = "Subtitle size",
+    appearance_text_color = "Subtitle text color", appearance_position = "Subtitle position",
+    appearance_background = "Subtitle background", appearance_background_color = "Background color",
+    appearance_background_opacity = "Background opacity",
+}
 
 local function enable_menu_keys()
     if state.menu.open then mp.enable_key_bindings("solfin-osc-menu")
@@ -1689,7 +1968,7 @@ mp.observe_property("sub-pos", "number", function(_, v)
 end)
 
 mp.register_event("shutdown", function()
-    if state.subtitle_base then mp.set_property_number("sub-pos", state.subtitle_base) end
+    reset_subtitle_appearance_for_item()
     clear_thumb()
     clear_logo()
 end)
@@ -1707,8 +1986,12 @@ mp.register_script_message("solfin-queue", function(index, count)
     request_tick()
 end)
 
--- The managed thumbfast worker prewarms after file-loaded; OSC only requests frames.
-mp.register_event("end-file", clear_thumb)
+-- Appearance adjustments are scoped to a single media item, including queue transitions.
+mp.register_event("start-file", reset_subtitle_appearance_for_item)
+mp.register_event("end-file", function()
+    reset_subtitle_appearance_for_item()
+    clear_thumb()
+end)
 mp.register_script_message("thumbfast-info", function(json)
     local data = utils.parse_json(json)
     if type(data) == "table" then state.thumbfast = data; request_tick() end
