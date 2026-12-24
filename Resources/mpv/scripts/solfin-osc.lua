@@ -1200,10 +1200,6 @@ local function render_subtitle_editor(ass, a, W, bar_top)
                     local label_x = px1 + 12
                     local buttons_x1 = label_x + label_w + 4
                     local buttons_x2 = px2 - 10
-                    if focused_row then
-                        ass:new_event(); ass:append(shape_style(COL.white, a(0xE4))); ass:pos(0, 0)
-                        ass:draw_start(); ass:round_rect_cw(px1 + 5, ry1 + 2, px2 - 5, ry2 - 2, 6); ass:draw_stop()
-                    end
                     ass:new_event()
                     ass:append(string.format("{\\an4\\fs11\\bord0\\shad0\\fn%s\\1c&H%s&\\1a&H%02X&\\clip(%d,%d,%d,%d)}",
                         DS.font, COL.white, a(0x30), math.floor(label_x), math.floor(ry1),

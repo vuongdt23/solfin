@@ -275,6 +275,13 @@ click_appearance("size_plus")
 assert(properties["sub-font-size"] == 40, "repeated size changes should apply in place")
 click_appearance("size_minus")
 assert(properties["sub-font-size"] == 38)
+click_appearance("text_color_warm_white")
+state.opacity = 1
+tick()
+assert(boxes().appearance_text_color_warm_white.selected == true,
+    "the selected text color should remain clearly indicated")
+assert(not overlay.data:find("\\1c&HFFFFFF&\\1a&HE4&", 1, true),
+    "Appearance focus should not add a white backdrop behind the selected option")
 click_appearance("text_color_yellow")
 assert(properties["sub-color"] == "#FFFFFF00" and state.menu.open)
 click_appearance("position_minus")
