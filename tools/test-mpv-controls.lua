@@ -362,8 +362,9 @@ for id=1,30 do
 end
 observe("track-list", long_tracks)
 tick()
-assert(state.subtitle_editor.track_visible_count == 5 and #state.menu.items == 31,
-    "the track list should cap at five visible rows and scroll the remaining tracks")
+assert(state.subtitle_editor.track_visible_count == state.subtitle_editor.appearance_visible_count
+    and state.subtitle_editor.track_visible_count > 5 and #state.menu.items == 31,
+    "a long track list should fill the shared panel's available rows and scroll the rest")
 local appearance_scroll_before = state.subtitle_editor.appearance_scroll
 local track_scroll_before = state.subtitle_editor.track_scroll
 scroll_inside("subtitle_tracks_panel", "wheel_down")

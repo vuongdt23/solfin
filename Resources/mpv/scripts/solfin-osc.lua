@@ -591,7 +591,7 @@ end
 local MENU = { row_h = 34, pad = 8, width = 320, title_h = 32, scroll_h = 28, top_margin = 76 }
 local SUBTITLE_MENU = {
     row_h = 26, pad = 6, title_h = 26, scroll_h = 22, top_margin = MENU.top_margin,
-    max_track_rows = 5,
+    min_track_rows = 5,
 }
 
 local function track_label(tr)
@@ -1061,8 +1061,9 @@ local function render_subtitle_editor(ass, a, W, bar_top)
     local max_content_h = math.max(SUBTITLE_MENU.row_h,
         safe_height - header_height - SUBTITLE_MENU.pad - SUBTITLE_MENU.scroll_h)
     local max_rows = math.max(1, math.floor(max_content_h / SUBTITLE_MENU.row_h))
-    local track_visible_rows = math.min(#items, SUBTITLE_MENU.max_track_rows, max_rows)
     local appearance_visible_rows = math.min(#entries, max_rows)
+    local track_row_target = math.max(SUBTITLE_MENU.min_track_rows, appearance_visible_rows)
+    local track_visible_rows = math.min(#items, track_row_target, max_rows)
     local track_max_scroll = math.max(0, #items - track_visible_rows)
     local appearance_max_scroll = math.max(0, #entries - appearance_visible_rows)
     editor.track_scroll = clamp(editor.track_scroll or 0, 0, track_max_scroll)
