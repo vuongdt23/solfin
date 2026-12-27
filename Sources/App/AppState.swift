@@ -22,7 +22,9 @@ final class AppState: ObservableObject {
     @AppStorage("solfin.mpvPath") var mpvPathOverride: String = ""
     @AppStorage("solfin.serverURL") var lastServerURL: String = "http://localhost:8096"
     @AppStorage("solfin.preferredAudioLanguage") var preferredAudioLanguage: String = ""
+    @AppStorage("solfin.preferredAudioFallbackLanguage") var preferredAudioFallbackLanguage: String = ""
     @AppStorage("solfin.preferredSubtitleLanguage") var preferredSubtitleLanguage: String = ""
+    @AppStorage("solfin.preferredSubtitleFallbackLanguage") var preferredSubtitleFallbackLanguage: String = ""
 
     private let store = CredentialStore()
     private(set) var api: APIClient
@@ -190,7 +192,9 @@ final class AppState: ObservableObject {
             configDir: mpvConfigDir,
             additionalConfigPath: MPVConfigurationStore.activeOverridePath,
             preferredAudioLanguage: preferredAudioLanguage.nilIfEmpty,
-            preferredSubtitleLanguage: preferredSubtitleLanguage.nilIfEmpty
+            preferredAudioFallbackLanguage: preferredAudioFallbackLanguage.nilIfEmpty,
+            preferredSubtitleLanguage: preferredSubtitleLanguage.nilIfEmpty,
+            preferredSubtitleFallbackLanguage: preferredSubtitleFallbackLanguage.nilIfEmpty
         )
     }
 }
