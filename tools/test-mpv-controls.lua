@@ -377,6 +377,21 @@ scroll_inside("subtitle_appearance_panel", "wheel_down")
 assert(state.subtitle_editor.track_scroll == track_scroll_after,
     "wheel scrolling over Appearance must not move the track list")
 
+-- Opening the editor should reveal the selected row when it is below the initial viewport.
+menu_key("ESC")
+local selected_far_tracks = {}
+for id=1,30 do
+    selected_far_tracks[id] = {type="sub",id=id,title="Track " .. id,codec="subrip",selected=id==25}
+end
+observe("track-list", selected_far_tracks)
+tick()
+open_subtitle_editor()
+local selected_row_index = 26 -- Off occupies the first row.
+assert(state.subtitle_editor.track_focus == selected_row_index and state.menu.items[selected_row_index].selected,
+    "the opened editor should focus the selected subtitle")
+assert(boxes()["subtitle_track_row_" .. selected_row_index],
+    "the selected subtitle row should be visible when the editor opens")
+
 -- Narrow windows switch panels without clipping; keyboard focus remains usable.
 observe("osd-dimensions", {w=640,h=720})
 observe("track-list", {{type="sub",id=1,title="English",codec="subrip",selected=true}})

@@ -1066,6 +1066,10 @@ local function render_subtitle_editor(ass, a, W, bar_top)
     local track_visible_rows = math.min(#items, track_row_target, max_rows)
     local track_max_scroll = math.max(0, #items - track_visible_rows)
     local appearance_max_scroll = math.max(0, #entries - appearance_visible_rows)
+    if editor.scroll_focused_track_on_open then
+        editor.track_scroll = clamp(editor.track_focus - track_visible_rows, 0, track_max_scroll)
+        editor.scroll_focused_track_on_open = false
+    end
     editor.track_scroll = clamp(editor.track_scroll or 0, 0, track_max_scroll)
     editor.appearance_scroll = clamp(editor.appearance_scroll or 0, 0, appearance_max_scroll)
     editor.track_visible_count = track_visible_rows
@@ -1409,6 +1413,7 @@ open_menu = function(kind)
             local editor = state.subtitle_editor
             editor.active_panel = "tracks"
             editor.track_scroll, editor.appearance_scroll = 0, 0
+            editor.scroll_focused_track_on_open = true
             editor.appearance_focus, editor.choice_focus = 1, 1
             state.menu.items = build_menu_items("subtitle")
             editor.track_focus = 1
