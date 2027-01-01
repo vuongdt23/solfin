@@ -92,6 +92,7 @@ targets:
       - path: Sources/App/MenuBar/EpisodeChoice.swift
       - path: Sources/App/MenuBar/MenuBarPanelModel.swift
       - path: Sources/App/MenuBar/PanelPlacement.swift
+      - path: Sources/App/MenuBar/DockPolicy.swift
     dependencies:
       - target: JellyfinKit
       - target: PlaybackEngine

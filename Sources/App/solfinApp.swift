@@ -2,8 +2,9 @@ import SwiftUI
 
 @main
 struct SolfinApp: App {
-    @StateObject private var appState = AppState()
-    @StateObject private var nowPlaying = NowPlaying()
+    @NSApplicationDelegateAdaptor(AppLifecycle.self) private var lifecycle
+    private var appState: AppState { lifecycle.appState }
+    private var nowPlaying: NowPlaying { lifecycle.nowPlaying }
 
     init() {
         URLCache.shared = URLCache(memoryCapacity: 128 * 1024 * 1024,
@@ -12,7 +13,7 @@ struct SolfinApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             RootView().environmentObject(appState).environmentObject(nowPlaying)
                 .preferredColorScheme(.dark)
                 .background(SolfinDesign.solarBackground)
@@ -20,6 +21,8 @@ struct SolfinApp: App {
         }
         .windowStyle(.titleBar)
         .commands { CommandGroup(replacing: .newItem) {} }
+
+        SolfinMenuBarExtra(appState: appState, nowPlaying: nowPlaying)
 
         Settings {
             SettingsView().environmentObject(appState).environmentObject(nowPlaying)
@@ -30,16 +33,15 @@ struct SolfinApp: App {
 struct RootView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var nowPlaying: NowPlaying
+    @Environment(\.openWindow) private var openWindow
     var body: some View {
         Group {
             if appState.isSignedIn { AppShellView() }
             else { LoginView() }
         }
         .task { await appState.validateStoredSession() }
-        .onDisappear { nowPlaying.stop() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            nowPlaying.stop()
-        }
+        // Playback keeps running when the window closes; AppLifecycle stops it on quit.
+        .onAppear { AppLifecycle.shared?.openWindowAction = openWindow }
         .animation(.easeInOut(duration: 0.25), value: appState.isSignedIn)
     }
 }
