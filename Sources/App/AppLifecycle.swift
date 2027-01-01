@@ -14,6 +14,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     var openWindowAction: OpenWindowAction?
 
     private var observers: [NSObjectProtocol] = []
+    private var statusItemController: StatusItemController?
 
     override init() {
         super.init()
@@ -21,6 +22,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItemController = StatusItemController(appState: appState, nowPlaying: nowPlaying)
         let center = NotificationCenter.default
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
                      NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification,

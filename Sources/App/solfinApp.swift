@@ -22,8 +22,6 @@ struct SolfinApp: App {
         .windowStyle(.titleBar)
         .commands { CommandGroup(replacing: .newItem) {} }
 
-        SolfinMenuBarExtra(appState: appState, nowPlaying: nowPlaying)
-
         Settings {
             SettingsView().environmentObject(appState).environmentObject(nowPlaying)
         }
