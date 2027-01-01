@@ -8,24 +8,35 @@ public final class PlaybackController {
 
     public enum State: String, Sendable { case idle, starting, playing, paused, stopped }
 
+    private struct SubtitleLanguageCandidate {
+        let index: Int
+        let language: String?
+    }
+
     public struct Config {
         public var mpvBinaryPath: String?
         public var configDir: String?
         public var progressInterval: TimeInterval
         public var additionalConfigPath: String?
-        /// ISO 639-1/639-2 language preferences used when selecting Jellyfin streams.
+        /// ISO 639-1/639-2 primary and fallback language preferences for Jellyfin streams.
         public var preferredAudioLanguage: String?
+        public var preferredAudioFallbackLanguage: String?
         public var preferredSubtitleLanguage: String?
+        public var preferredSubtitleFallbackLanguage: String?
         public init(mpvBinaryPath: String? = nil, configDir: String? = nil,
                     progressInterval: TimeInterval = 10, additionalConfigPath: String? = nil,
                     preferredAudioLanguage: String? = nil,
-                    preferredSubtitleLanguage: String? = nil) {
+                    preferredAudioFallbackLanguage: String? = nil,
+                    preferredSubtitleLanguage: String? = nil,
+                    preferredSubtitleFallbackLanguage: String? = nil) {
             self.mpvBinaryPath = mpvBinaryPath
             self.configDir = configDir
             self.progressInterval = progressInterval
             self.additionalConfigPath = additionalConfigPath
             self.preferredAudioLanguage = preferredAudioLanguage
+            self.preferredAudioFallbackLanguage = preferredAudioFallbackLanguage
             self.preferredSubtitleLanguage = preferredSubtitleLanguage
+            self.preferredSubtitleFallbackLanguage = preferredSubtitleFallbackLanguage
         }
     }
 
@@ -131,8 +142,9 @@ public final class PlaybackController {
     }
 
     /// Internal initializer for deterministic IPC lifecycle tests, without launching mpv.
-    convenience init(api: APIClient, item: BaseItem, plan: DirectPlayPlan, ipc: MPVIPC) {
-        self.init(api: api, item: item, config: Config())
+    convenience init(api: APIClient, item: BaseItem, plan: DirectPlayPlan, ipc: MPVIPC,
+                     config: Config = Config()) {
+        self.init(api: api, item: item, config: config)
         self.plan = plan
         prepareTrackMaps(for: plan)
         self.ipc = ipc
@@ -509,26 +521,29 @@ public final class PlaybackController {
 
     // MARK: - Track mapping
 
-    /// Select the first stream whose language matches the user's preference.
-    /// Jellyfin may return either an ISO code or a locale such as en-US.
+    /// Select the first stream matching the primary language, then its fallback.
     private func preferredStreamIndex(type: String) -> Int? {
-        let preference = type == "Audio" ? config.preferredAudioLanguage : config.preferredSubtitleLanguage
-        guard let preference else { return nil }
-        return plan?.mediaStreams.first(where: {
-            $0.type == type && $0.index != nil && languageMatches($0.language, preference)
-        })?.index
-    }
+        guard let plan else { return nil }
+        let primary = type == "Audio" ? config.preferredAudioLanguage : config.preferredSubtitleLanguage
+        let fallback = type == "Audio" ? config.preferredAudioFallbackLanguage : config.preferredSubtitleFallbackLanguage
 
-    private func preferredExternalSubtitleIndex() -> Int? {
-        guard let preference = config.preferredSubtitleLanguage else { return nil }
-        return plan?.externalSubtitles.first(where: { languageMatches($0.language, preference) })?.streamIndex
-    }
+        if type == "Subtitle" {
+            var candidates = plan.mediaStreams.compactMap { stream -> SubtitleLanguageCandidate? in
+                guard stream.type == "Subtitle", let index = stream.index else { return nil }
+                return SubtitleLanguageCandidate(index: index, language: stream.language)
+            }
+            candidates.append(contentsOf: plan.externalSubtitles.map {
+                SubtitleLanguageCandidate(index: $0.streamIndex, language: $0.language)
+            })
+            return LanguagePreferenceResolver.firstMatchingTrack(
+                primary: primary, fallback: fallback, in: candidates, language: { $0.language }
+            )?.index
+        }
 
-    private func languageMatches(_ value: String?, _ preference: String) -> Bool {
-        guard let value else { return false }
-        let lhs = value.lowercased().split(separator: "-").first
-        let rhs = preference.lowercased().split(separator: "-").first
-        return lhs == rhs
+        let candidates = plan.mediaStreams.filter { $0.type == type && $0.index != nil }
+        return LanguagePreferenceResolver.firstMatchingTrack(
+            primary: primary, fallback: fallback, in: candidates, language: { $0.language }
+        )?.index
     }
 
     private func markFileLoadedLocked() {
@@ -547,7 +562,7 @@ public final class PlaybackController {
             needsApplyVideoSelection = requestedVideoStreamIndex != nil
         }
         if !didRequestSubtitleSelection {
-            requestedSubtitleStreamIndex = preferredStreamIndex(type: "Subtitle") ?? preferredExternalSubtitleIndex() ?? plan?.defaultSubtitleStreamIndex
+            requestedSubtitleStreamIndex = preferredStreamIndex(type: "Subtitle") ?? plan?.defaultSubtitleStreamIndex
             // Apply once even when the server default is nil so mpv does not
             // auto-select a subtitle behind the app's back.
             needsApplySubtitleSelection = true

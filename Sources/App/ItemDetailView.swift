@@ -599,7 +599,8 @@ struct ItemDetailView: View {
         let audio = tracks(item, type: "Audio"), video = tracks(item, type: "Video"), subtitles = tracks(item, type: "Subtitle")
         let source = item.mediaSources?.first
         selectedAudioTrack = preferredTrackID(
-            language: appState.preferredAudioLanguage,
+            primary: appState.preferredAudioLanguage,
+            fallback: appState.preferredAudioFallbackLanguage,
             tracks: audio
         )
             ?? source?.defaultAudioStreamIndex
@@ -607,7 +608,8 @@ struct ItemDetailView: View {
             ?? audio.first?.id
         selectedVideoTrack = video.first(where: { $0.stream.isDefault == true })?.id ?? video.first?.id
         selectedSubtitleTrack = preferredTrackID(
-            language: appState.preferredSubtitleLanguage,
+            primary: appState.preferredSubtitleLanguage,
+            fallback: appState.preferredSubtitleFallbackLanguage,
             tracks: subtitles
         )
             ?? source?.defaultSubtitleStreamIndex
@@ -615,12 +617,10 @@ struct ItemDetailView: View {
             ?? -1
     }
 
-    private func preferredTrackID(language: String, tracks: [(id: Int, stream: MediaStream)]) -> Int? {
-        guard !language.isEmpty else { return nil }
-        return tracks.first { stream in
-            guard let value = stream.stream.language else { return false }
-            return value.lowercased().split(separator: "-").first
-                == language.lowercased().split(separator: "-").first
-        }?.id
+    private func preferredTrackID(primary: String, fallback: String,
+                                  tracks: [(id: Int, stream: MediaStream)]) -> Int? {
+        LanguagePreferenceResolver.firstMatchingTrack(
+            primary: primary, fallback: fallback, in: tracks, language: { $0.stream.language }
+        )?.id
     }
 }

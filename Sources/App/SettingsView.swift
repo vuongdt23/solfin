@@ -323,6 +323,13 @@ struct SettingsView: View {
                 }
                 .onChange(of: appState.preferredAudioLanguage) { _, _ in }
 
+                Picker("Audio fallback language", selection: $appState.preferredAudioFallbackLanguage) {
+                    Text("Server default").tag("")
+                    ForEach(Self.languageOptions, id: \.code) { language in
+                        Text(language.name).tag(language.code)
+                    }
+                }
+
                 Picker("Subtitle language", selection: $appState.preferredSubtitleLanguage) {
                     Text("Server default").tag("")
                     ForEach(Self.languageOptions, id: \.code) { language in
@@ -330,6 +337,13 @@ struct SettingsView: View {
                     }
                 }
                 .onChange(of: appState.preferredSubtitleLanguage) { _, _ in }
+
+                Picker("Subtitle fallback language", selection: $appState.preferredSubtitleFallbackLanguage) {
+                    Text("Server default").tag("")
+                    ForEach(Self.languageOptions, id: \.code) { language in
+                        Text(language.name).tag(language.code)
+                    }
+                }
 
                 Text("These preferences are stored only on this Mac and apply to new playback sessions.")
                     .font(.caption).foregroundStyle(.secondary)
