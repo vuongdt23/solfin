@@ -12,6 +12,8 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 
     /// Captured from the main window's SwiftUI environment; reopens a window after all were closed.
     var openWindowAction: OpenWindowAction?
+    /// Captured the same way; `showSettingsWindow:` is blocked for SwiftUI Settings on macOS 14+.
+    var openSettingsAction: OpenSettingsAction?
 
     private var observers: [NSObjectProtocol] = []
     private var statusItemController: StatusItemController?
@@ -63,6 +65,16 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
             visibleMainWindows: windows.filter { $0.isVisible && !$0.isMiniaturized }.count,
             miniaturizedMainWindows: windows.filter(\.isMiniaturized).count)
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+    }
+
+    func openSettings() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        if let openSettingsAction {
+            openSettingsAction()
+        } else {
+            NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        }
     }
 
     /// Bring back the library window (deminiaturizing or reopening it) and activate Solfin.

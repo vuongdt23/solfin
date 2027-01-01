@@ -76,7 +76,7 @@ final class MenuBarPanelModelTests: XCTestCase {
         let g = nav.setTerm("a")
         nav.acceptResults([try item("1")], generation: g)
         nav.moveSelection(by: 1)
-        nav.drilldownSeriesID = "s"
+        nav.beginDrilldown(try item("s", type: "Series"))
         _ = nav.setTerm("ab")
         XCTAssertNil(nav.selection)
         XCTAssertNil(nav.drilldownSeriesID)
@@ -101,15 +101,79 @@ final class MenuBarPanelModelTests: XCTestCase {
         XCTAssertNil(nav.selection)
     }
 
-    func testEscapeStepsBack() {
+    func testEscapeStepsBack() throws {
         var nav = SearchNavigation()
         _ = nav.setTerm("sev")
-        nav.drilldownSeriesID = "series1"
+        nav.beginDrilldown(try item("series1", type: "Series"))
         XCTAssertEqual(nav.escape(), .leftDrilldown)
         XCTAssertNil(nav.drilldownSeriesID)
         XCTAssertEqual(nav.escape(), .clearedSearch)
         XCTAssertEqual(nav.term, "")
         XCTAssertEqual(nav.results, [])
         XCTAssertEqual(nav.escape(), .closePanel)
+    }
+
+    // MARK: Drilldown + activation (final review fixes)
+
+    func testChangingTermDropsDrilldownContent() throws {
+        var nav = SearchNavigation()
+        let g = nav.setTerm("sev")
+        nav.acceptResults([try item("s", type: "Series")], generation: g)
+        nav.beginDrilldown(try item("s", type: "Series"))
+        nav.acceptDrilldownEpisodes([try item("e1")], seriesID: "s")
+        let g2 = nav.setTerm("seve")
+        XCTAssertNil(nav.drilldownSeries)
+        XCTAssertEqual(nav.drilldownEpisodes, [])
+        nav.acceptResults([try item("m", type: "Movie")], generation: g2)
+        XCTAssertEqual(nav.activationTarget(), .play(try item("m", type: "Movie")))
+    }
+
+    func testLateDrilldownEpisodesForOtherSeriesIgnored() throws {
+        var nav = SearchNavigation()
+        _ = nav.setTerm("a")
+        nav.beginDrilldown(try item("s1", type: "Series"))
+        nav.leaveDrilldown()
+        nav.beginDrilldown(try item("s2", type: "Series"))
+        nav.acceptDrilldownEpisodes([try item("old")], seriesID: "s1")
+        XCTAssertEqual(nav.drilldownEpisodes, [])
+        XCTAssertTrue(nav.isDrilldownLoading)
+    }
+
+    func testActivationWaitsForPendingSearch() throws {
+        var nav = SearchNavigation()
+        let g1 = nav.setTerm("sev")
+        nav.acceptResults([try item("old", type: "Movie")], generation: g1)
+        _ = nav.setTerm("severance")
+        XCTAssertEqual(nav.activationTarget(), .wait)
+    }
+
+    func testActivationOpensSeriesOrPlays() throws {
+        var nav = SearchNavigation()
+        let g = nav.setTerm("x")
+        nav.acceptResults([try item("s", type: "Series"), try item("m", type: "Movie")], generation: g)
+        XCTAssertEqual(nav.activationTarget(), .openSeries(try item("s", type: "Series")))
+        nav.moveSelection(by: 1); nav.moveSelection(by: 1)
+        XCTAssertEqual(nav.activationTarget(), .play(try item("m", type: "Movie")))
+    }
+
+    func testDrilldownActivation() throws {
+        var nav = SearchNavigation()
+        _ = nav.setTerm("x")
+        nav.beginDrilldown(try item("s", type: "Series"))
+        XCTAssertEqual(nav.activationTarget(), .wait)
+        nav.acceptDrilldownEpisodes([], seriesID: "s")
+        XCTAssertFalse(nav.isDrilldownLoading)
+        XCTAssertEqual(nav.activationTarget(), .unavailable("No playable episodes are available for this series."))
+        nav.beginDrilldown(try item("s", type: "Series"))
+        nav.acceptDrilldownEpisodes([try item("e1")], seriesID: "s")
+        XCTAssertEqual(nav.activationTarget(), .play(try item("e1")))
+    }
+
+    func testDrilldownFailureStopsLoading() throws {
+        var nav = SearchNavigation()
+        _ = nav.setTerm("x")
+        nav.beginDrilldown(try item("s", type: "Series"))
+        nav.failDrilldown(seriesID: "s")
+        XCTAssertFalse(nav.isDrilldownLoading)
     }
 }

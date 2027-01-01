@@ -19,7 +19,20 @@ struct MenuBarPanelView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     static let width: CGFloat = 360
-    private static let listMaxHeight: CGFloat = 300
+    static let maxHeight: CGFloat = 560
+
+    /// Lists take whatever height is left under the 560 pt cap so the footer is never clipped.
+    private var listMaxHeight: CGFloat {
+        var fixed: CGFloat = 20 + 32 + 24 + 10 * 4   // padding, search, footer, spacing
+        if store.search.isSearching {
+            if store.drilldownSeries != nil { fixed += 30 }
+        } else {
+            fixed += 34 + 8                          // tab bar
+            if store.layout.showsNowPlaying { fixed += 140 + 10 }
+        }
+        if store.errorMessage != nil { fixed += 64 + 10 }
+        return max(96, Self.maxHeight - fixed)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -123,7 +136,7 @@ struct MenuBarPanelView: View {
     private var drilldown: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Button { if store.escape() { onClose() } } label: {
+                Button { store.leaveDrilldown() } label: {
                     Label(store.drilldownSeries?.name ?? "", systemImage: "chevron.left")
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
@@ -142,8 +155,10 @@ struct MenuBarPanelView: View {
                 }
             }
             .padding(.horizontal, 4)
-            if store.drilldownEpisodes.isEmpty {
+            if store.search.isDrilldownLoading {
                 emptyState("Loading episodes…")
+            } else if store.drilldownEpisodes.isEmpty {
+                emptyState("No playable episodes in this season.")
             } else {
                 list(store.drilldownEpisodes, selection: nil, showsSeriesChevron: false, inSeason: true)
             }
@@ -206,7 +221,7 @@ struct MenuBarPanelView: View {
             }
         }
         .scrollIndicators(.automatic)
-        .frame(height: min(CGFloat(items.count) * (rowHeight + 2), Self.listMaxHeight))
+        .frame(height: min(CGFloat(items.count) * (rowHeight + 2), listMaxHeight))
     }
 
     private func emptyState(_ text: String) -> some View {

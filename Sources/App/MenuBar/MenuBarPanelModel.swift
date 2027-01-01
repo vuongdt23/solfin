@@ -53,15 +53,32 @@ enum SearchEscapeOutcome: Equatable {
     case leftDrilldown, clearedSearch, closePanel
 }
 
-/// Search field state for the panel: results tagged by generation so late responses are dropped.
+/// What pressing Return in the panel should do right now.
+enum SearchActivation: Equatable {
+    case play(BaseItem)
+    case openSeries(BaseItem)
+    /// Results or episodes for the current input are still loading; act once they arrive.
+    case wait
+    /// Nothing playable; the message (if any) should be shown to the user.
+    case unavailable(String?)
+}
+
+/// Search field state for the panel: results tagged by generation so late responses are dropped,
+/// plus the in-panel series drilldown. This is the single source of truth for both.
 struct SearchNavigation: Equatable {
     private(set) var term = ""
     private(set) var generation = 0
     private(set) var results: [BaseItem] = []
+    /// Generation the displayed results belong to.
+    private(set) var resultsGeneration = 0
     private(set) var selection: Int?
-    var drilldownSeriesID: String?
+    private(set) var drilldownSeries: BaseItem?
+    private(set) var drilldownEpisodes: [BaseItem] = []
+    private(set) var isDrilldownLoading = false
 
+    var drilldownSeriesID: String? { drilldownSeries?.id }
     var isSearching: Bool { !term.trimmingCharacters(in: .whitespaces).isEmpty }
+    var resultsAreCurrent: Bool { resultsGeneration == generation }
     var selectedItem: BaseItem? { selection.flatMap { results.indices.contains($0) ? results[$0] : nil } }
 
     @discardableResult
@@ -69,14 +86,15 @@ struct SearchNavigation: Equatable {
         term = newTerm
         generation += 1
         selection = nil
-        drilldownSeriesID = nil
-        if !isSearching { results = [] }
+        leaveDrilldown()
+        if !isSearching { results = []; resultsGeneration = generation }
         return generation
     }
 
     mutating func acceptResults(_ items: [BaseItem], generation: Int) {
         guard generation == self.generation else { return }
         results = items
+        resultsGeneration = generation
         selection = nil
     }
 
@@ -90,9 +108,41 @@ struct SearchNavigation: Equatable {
         selection = results.indices.contains(index) ? index : nil
     }
 
+    // MARK: Drilldown
+
+    mutating func beginDrilldown(_ series: BaseItem) {
+        drilldownSeries = series
+        drilldownEpisodes = []
+        isDrilldownLoading = true
+    }
+
+    mutating func acceptDrilldownEpisodes(_ episodes: [BaseItem], seriesID: String) {
+        guard drilldownSeriesID == seriesID else { return }
+        drilldownEpisodes = EpisodeChoice.available(episodes)
+        isDrilldownLoading = false
+    }
+
+    mutating func failDrilldown(seriesID: String) {
+        guard drilldownSeriesID == seriesID else { return }
+        isDrilldownLoading = false
+    }
+
+    /// Reload state when switching seasons inside the drilldown.
+    mutating func reloadDrilldown(seriesID: String) {
+        guard drilldownSeriesID == seriesID else { return }
+        drilldownEpisodes = []
+        isDrilldownLoading = true
+    }
+
+    mutating func leaveDrilldown() {
+        drilldownSeries = nil
+        drilldownEpisodes = []
+        isDrilldownLoading = false
+    }
+
     mutating func escape() -> SearchEscapeOutcome {
-        if drilldownSeriesID != nil {
-            drilldownSeriesID = nil
+        if drilldownSeries != nil {
+            leaveDrilldown()
             return .leftDrilldown
         }
         if !term.isEmpty {
@@ -100,5 +150,18 @@ struct SearchNavigation: Equatable {
             return .clearedSearch
         }
         return .closePanel
+    }
+
+    func activationTarget() -> SearchActivation {
+        if drilldownSeries != nil {
+            if isDrilldownLoading { return .wait }
+            guard let episode = EpisodeChoice.startEpisode(in: drilldownEpisodes) else {
+                return .unavailable("No playable episodes are available for this series.")
+            }
+            return .play(episode)
+        }
+        guard resultsAreCurrent else { return .wait }
+        guard let item = selectedItem ?? results.first else { return .unavailable(nil) }
+        return item.type == "Series" ? .openSeries(item) : .play(item)
     }
 }

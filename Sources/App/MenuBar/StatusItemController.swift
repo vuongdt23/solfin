@@ -14,6 +14,10 @@ final class StatusItemController: NSObject {
     private lazy var store: MenuBarPanelStore = {
         let store = MenuBarPanelStore(appState: appState, nowPlaying: nowPlaying)
         store.onPlayed = { [weak self] in self?.closePanel() }
+        store.onPlaybackError = { [weak self] in
+            guard let self, !self.panel.isShown else { return }
+            self.openPanel()
+        }
         return store
     }()
     private var cancellables: Set<AnyCancellable> = []
@@ -83,10 +87,7 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func openSolfin() { AppLifecycle.shared?.openMainWindow() }
-    @objc private func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-    }
+    @objc private func openSettings() { AppLifecycle.shared?.openSettings() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     // MARK: Panel
@@ -104,7 +105,7 @@ final class StatusItemController: NSObject {
         hostingView = content
         store.panelOpened()
         // Until SwiftUI reports its measured height, open at a sensible default; it then resizes to fit.
-        let height = panelContentHeight > 0 ? min(panelContentHeight, 560) : 420
+        let height = panelContentHeight > 0 ? min(panelContentHeight, MenuBarPanelView.maxHeight) : 420
         content.frame.size = NSSize(width: MenuBarPanelView.width, height: height)
         panel.show(content: content, under: window.frame, on: screen)
         button.highlight(true)
@@ -123,7 +124,7 @@ final class StatusItemController: NSObject {
     private var panelContentHeight: CGFloat = 0 {
         didSet {
             guard abs(panelContentHeight - oldValue) > 0.5, panel.isShown else { return }
-            panel.resize(toFit: min(panelContentHeight, 560))
+            panel.resize(toFit: min(panelContentHeight, MenuBarPanelView.maxHeight))
         }
     }
 
