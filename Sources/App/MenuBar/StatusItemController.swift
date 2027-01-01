@@ -67,8 +67,8 @@ final class StatusItemController: NSObject {
         }
     }
 
-    @objc func mouseEntered(with event: NSEvent) { startSwim() }
-    @objc func mouseExited(with event: NSEvent) {}
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) { startSwim() }
+    @objc(mouseExited:) func mouseExited(with event: NSEvent) {}
 
     private func showContextMenu() {
         closePanel()
