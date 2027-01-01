@@ -38,7 +38,7 @@ final class MenuBarPanel: NSPanel {
 
     func show(content: NSView, under iconRect: CGRect, on screen: NSScreen) {
         if contentView !== content { contentView = content }
-        let fitting = content.fittingSize
+        let fitting = content.frame.size
         let target = PanelPlacement.frame(iconRect: iconRect,
                                           panelSize: CGSize(width: max(fitting.width, 360), height: fitting.height),
                                           visibleFrame: screen.visibleFrame)

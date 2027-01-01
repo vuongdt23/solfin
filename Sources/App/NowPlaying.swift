@@ -33,7 +33,7 @@ final class NowPlaying: ObservableObject {
     // Context retained so we can autoplay the next episode.
     private var api: APIClient?
     private var config: PlaybackController.Config?
-    private var currentItem: BaseItem?
+    private(set) var currentItem: BaseItem?
     private var onError: ((String) -> Void)?
     private var userStopped = false
     private var playbackGeneration = UUID()

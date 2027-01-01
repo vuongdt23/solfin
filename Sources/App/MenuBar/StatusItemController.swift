@@ -11,6 +11,11 @@ final class StatusItemController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let panel = MenuBarPanel()
     private var hostingView: NSView?
+    private lazy var store: MenuBarPanelStore = {
+        let store = MenuBarPanelStore(appState: appState, nowPlaying: nowPlaying)
+        store.onPlayed = { [weak self] in self?.closePanel() }
+        return store
+    }()
     private var cancellables: Set<AnyCancellable> = []
 
     private var appearance = MenuBarIconAppearance.idle
@@ -97,15 +102,29 @@ final class StatusItemController: NSObject {
               let screen = window.screen ?? NSScreen.main else { return }
         let content = hostingView ?? makeContent()
         hostingView = content
+        store.panelOpened()
+        // Until SwiftUI reports its measured height, open at a sensible default; it then resizes to fit.
+        let height = panelContentHeight > 0 ? min(panelContentHeight, 560) : 420
+        content.frame.size = NSSize(width: MenuBarPanelView.width, height: height)
         panel.show(content: content, under: window.frame, on: screen)
         button.highlight(true)
     }
 
-    /// Replaced by the real control-center view in Task 7.
     private func makeContent() -> NSView {
-        let view = NSHostingView(rootView: Text("Solfin").frame(width: 360, height: 120))
+        let root = MenuBarPanelView(store: store, nowPlaying: nowPlaying, appState: appState,
+                                    onClose: { [weak self] in self?.closePanel() },
+                                    onHeightChange: { [weak self] height in self?.panelContentHeight = height })
+        let view = NSHostingView(rootView: root)
+        view.sizingOptions = []   // the panel sizes itself from the reported content height
         view.frame.size = view.fittingSize
         return view
+    }
+
+    private var panelContentHeight: CGFloat = 0 {
+        didSet {
+            guard abs(panelContentHeight - oldValue) > 0.5, panel.isShown else { return }
+            panel.resize(toFit: min(panelContentHeight, 560))
+        }
     }
 
     // MARK: Icon state

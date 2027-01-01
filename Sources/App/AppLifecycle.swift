@@ -23,6 +23,12 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItemController = StatusItemController(appState: appState, nowPlaying: nowPlaying)
+        #if DEBUG
+        // Development aid: `open Solfin.app --args -openMenuBarPanel` shows the panel at launch.
+        if ProcessInfo.processInfo.arguments.contains("-openMenuBarPanel") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.statusItemController?.togglePanel() }
+        }
+        #endif
         let center = NotificationCenter.default
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
                      NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification,
