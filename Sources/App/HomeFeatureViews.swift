@@ -68,28 +68,9 @@ struct HomePlaybackAction: View {
     }
 
     @MainActor private func play() async {
-        appState.playbackError = nil
-        if item.type == "Series" {
-            resolvingSeries = true
-            defer { resolvingSeries = false }
-            do {
-                let episodes = try await appState.api.episodes(seriesId: item.id)
-                let available = episodes.filter { !$0.isOffline }
-                guard let episode = available.first(where: { HomePresentation.progress($0) != nil })
-                        ?? available.first(where: { $0.userData?.played != true }) ?? available.first else {
-                    appState.playbackError = "No playable episodes are available for this series."
-                    return
-                }
-                nowPlaying.play(item: episode, api: appState.api, config: appState.makePlaybackConfig(),
-                                queue: available, queueIndex: available.firstIndex(where: { $0.id == episode.id })) {
-                    appState.playbackError = $0
-                }
-            } catch { appState.playbackError = error.localizedDescription }
-        } else {
-            nowPlaying.play(item: item, api: appState.api, config: appState.makePlaybackConfig()) {
-                appState.playbackError = $0
-            }
-        }
+        if item.type == "Series" { resolvingSeries = true }
+        defer { resolvingSeries = false }
+        await PlaybackLauncher(appState: appState, nowPlaying: nowPlaying).play(item, queueSeason: false)
     }
 }
 

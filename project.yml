@@ -89,6 +89,7 @@ targets:
       - path: Sources/App/HomeRecentGeometry.swift
       - path: Sources/App/NativeHomeShelf.swift
       - path: Sources/App/MenuBar/MenuBarIcon.swift
+      - path: Sources/App/MenuBar/EpisodeChoice.swift
     dependencies:
       - target: JellyfinKit
       - target: PlaybackEngine
