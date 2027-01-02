@@ -48,7 +48,7 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { openMainWindow() }
-        return true
+        return DockPolicy.letSystemHandleReopen(hasVisibleWindows: flag)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -80,7 +80,9 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
     /// Bring back the library window (deminiaturizing or reopening it) and activate Solfin.
     func openMainWindow() {
         NSApp.setActivationPolicy(.regular)
-        if let window = mainWindows.first {
+        if let window = mainWindows.first(where: {
+            DockPolicy.canReuseMainWindow(isVisible: $0.isVisible, isMiniaturized: $0.isMiniaturized)
+        }) {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
         } else {

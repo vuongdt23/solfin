@@ -20,4 +20,16 @@ final class DockPolicyTests: XCTestCase {
         XCTAssertFalse(DockPolicy.isMainWindowIdentifier("com_apple_SwiftUI_Settings_window"))
         XCTAssertFalse(DockPolicy.isMainWindowIdentifier(nil))
     }
+
+    func testReopenWithoutWindowsIsHandledBySolfinOnly() {
+        // Solfin reopens the window itself; letting the system continue makes SwiftUI open a second one.
+        XCTAssertFalse(DockPolicy.letSystemHandleReopen(hasVisibleWindows: false))
+        XCTAssertTrue(DockPolicy.letSystemHandleReopen(hasVisibleWindows: true))
+    }
+
+    func testOnlyVisibleOrMinimizedWindowsAreReused() {
+        XCTAssertTrue(DockPolicy.canReuseMainWindow(isVisible: true, isMiniaturized: false))
+        XCTAssertTrue(DockPolicy.canReuseMainWindow(isVisible: false, isMiniaturized: true))
+        XCTAssertFalse(DockPolicy.canReuseMainWindow(isVisible: false, isMiniaturized: false))
+    }
 }
